@@ -87,6 +87,7 @@ Never commit secrets, API keys, or VM connection strings to Git. Override via en
 
 ## Documentation
 
+- [PROJECT-OVERVIEW.md](./PROJECT-OVERVIEW.md) — Executive summary, end-to-end architecture diagram, all 12 modules, security, deployment, and global roadmap.
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — System architecture, provider pattern, AI engine, database & security design.
 - [DEPLOYMENT.md](./DEPLOYMENT.md) — Windows Server VM deployment (IIS, Node.js, HTTPS, rollback, troubleshooting).
 - [SITECORE-INTEGRATION.md](./SITECORE-INTEGRATION.md) — Sitecore XP 10.5 read-only integration design, connectors, and schema discovery plan.
