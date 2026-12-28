@@ -40,8 +40,7 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
         {
             using var client = CreateClient(_configuration);
             var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            var endIso = query.EndDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            var url = $"{baseUrl}/odata/Interactions?$top=150&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=Id,EngagementValue,Events";
+            var url = $"{baseUrl}/odata/Interactions?$top=150&$filter=StartDateTime ge {startIso}&$select=Id,StartDateTime,EngagementValue,Events";
 
             using var resp = await client.GetAsync(url, ct);
             if (!resp.IsSuccessStatusCode)
@@ -127,8 +126,7 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
         {
             using var client = CreateClient(_configuration);
             var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            var endIso = query.EndDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            var nextUrl = $"{baseUrl}/odata/Interactions?$top=200&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=Id&$expand=Contact($select=Id)";
+            var nextUrl = $"{baseUrl}/odata/Interactions?$top=200&$filter=StartDateTime ge {startIso}&$select=Id,StartDateTime&$expand=Contact($select=Id)";
 
             var distinctContacts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -147,6 +145,13 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
                 {
                     foreach (var interaction in interactions.EnumerateArray())
                     {
+                        if (interaction.TryGetProperty("StartDateTime", out var dtEl) &&
+                            dtEl.TryGetDateTimeOffset(out var startDt) &&
+                            startDt.UtcDateTime > query.EndDateUtc)
+                        {
+                            continue;
+                        }
+
                         if (interaction.TryGetProperty("Contact", out var contactEl) &&
                             contactEl.ValueKind == JsonValueKind.Object &&
                             contactEl.TryGetProperty("Id", out var idEl) &&
