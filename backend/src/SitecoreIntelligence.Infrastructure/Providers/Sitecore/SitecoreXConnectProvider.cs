@@ -16,21 +16,32 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
 {
     private readonly IConfiguration _configuration;
     private readonly ILogger<SitecoreXConnectProvider> _logger;
+    private readonly ISitecoreConnectionResolver? _connectionResolver;
 
     public string ProviderName => "SitecoreXConnectProvider (Read-Only xConnect OData)";
     public bool IsMockData => false;
 
-    public SitecoreXConnectProvider(IConfiguration configuration, ILogger<SitecoreXConnectProvider> logger)
+    public SitecoreXConnectProvider(
+        IConfiguration configuration,
+        ILogger<SitecoreXConnectProvider> logger,
+        ISitecoreConnectionResolver? connectionResolver = null)
     {
         _configuration = configuration;
         _logger = logger;
+        _connectionResolver = connectionResolver;
     }
+
+    private Task<SitecoreConnectionSettings> ResolveSettingsAsync(Guid? instanceId, CancellationToken ct) =>
+        _connectionResolver is not null
+            ? _connectionResolver.ResolveAsync(instanceId, ct)
+            : Task.FromResult(SitecoreConnectionResolver.FromConfiguration(_configuration));
 
     public async Task<IReadOnlyList<VisitorJourneySummaryDto>> GetVisitorJourneysAsync(
         DateRangeQuery query,
         CancellationToken ct = default)
     {
-        var baseUrl = _configuration["Sitecore:XConnectUrl"]?.TrimEnd('/');
+        var settings = await ResolveSettingsAsync(query.SitecoreInstanceId, ct);
+        var baseUrl = settings.XConnectUrl?.TrimEnd('/');
         if (string.IsNullOrWhiteSpace(baseUrl))
         {
             return Array.Empty<VisitorJourneySummaryDto>();
@@ -38,7 +49,7 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
 
         try
         {
-            using var client = CreateClient(_configuration);
+            using var client = CreateClient(settings, _configuration);
             var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
             var url = $"{baseUrl}/odata/Interactions?$top=150&$filter=StartDateTime ge {startIso}&$select=Id,StartDateTime,EngagementValue,Events";
 
@@ -116,7 +127,8 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
 
     public async Task<long?> GetUniqueVisitorsCountAsync(DateRangeQuery query, CancellationToken ct = default)
     {
-        var baseUrl = _configuration["Sitecore:XConnectUrl"]?.TrimEnd('/');
+        var settings = await ResolveSettingsAsync(query.SitecoreInstanceId, ct);
+        var baseUrl = settings.XConnectUrl?.TrimEnd('/');
         if (string.IsNullOrWhiteSpace(baseUrl))
         {
             return null;
@@ -124,7 +136,7 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
 
         try
         {
-            using var client = CreateClient(_configuration);
+            using var client = CreateClient(settings, _configuration);
             var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
             var nextUrl = $"{baseUrl}/odata/Interactions?$top=200&$filter=StartDateTime ge {startIso}&$select=Id,StartDateTime&$expand=Contact($select=Id)";
 
@@ -180,14 +192,22 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
         }
     }
 
-    public static HttpClient CreateClient(IConfiguration configuration)
+    public static HttpClient CreateClient(IConfiguration configuration) =>
+        CreateClient(SitecoreConnectionResolver.FromConfiguration(configuration), configuration);
+
+    public static HttpClient CreateClient(SitecoreConnectionSettings settings, IConfiguration configuration)
     {
         var handler = new HttpClientHandler();
-        var certConfig = configuration["Sitecore:XConnectCertificateThumbprint"];
 
-        if (!string.IsNullOrWhiteSpace(certConfig))
+        if (!string.IsNullOrWhiteSpace(settings.XConnectCertBase64))
         {
-            var thumbprint = ExtractThumbprint(certConfig);
+            var pfxBytes = Convert.FromBase64String(settings.XConnectCertBase64);
+            var cert = new X509Certificate2(pfxBytes, settings.XConnectCertPassword ?? string.Empty);
+            handler.ClientCertificates.Add(cert);
+        }
+        else if (!string.IsNullOrWhiteSpace(settings.XConnectCertThumbprint))
+        {
+            var thumbprint = ExtractThumbprint(settings.XConnectCertThumbprint);
             var cert = FindCertificateByThumbprint(thumbprint);
             if (cert is not null)
             {

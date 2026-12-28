@@ -8,33 +8,40 @@ using SitecoreIntelligence.Application.Interfaces;
 namespace SitecoreIntelligence.Infrastructure.Providers.Sitecore;
 
 /// <summary>
-/// Strictly READ-ONLY Sitecore XP 10.5 Reporting Database provider.
-/// Queries verified Fact_* and DimensionKeys tables in sitecore105demo_Reporting.
+/// Strictly READ-ONLY Sitecore XP Reporting Database provider.
+/// Queries Fact_* and DimensionKeys tables in the configured Sitecore Reporting database.
 /// </summary>
 public class SitecoreReportingProvider : IAnalyticsProvider
 {
     private readonly IConfiguration _configuration;
     private readonly ISitecoreXConnectProvider _xConnectProvider;
     private readonly ILogger<SitecoreReportingProvider> _logger;
+    private readonly ISitecoreConnectionResolver? _connectionResolver;
 
-    public string ProviderName => "SitecoreReportingProvider (Read-Only XP 10.5)";
+    public string ProviderName => "SitecoreReportingProvider (Read-Only)";
     public bool IsMockData => false;
 
     public SitecoreReportingProvider(
         IConfiguration configuration,
         ISitecoreXConnectProvider xConnectProvider,
-        ILogger<SitecoreReportingProvider> logger)
+        ILogger<SitecoreReportingProvider> logger,
+        ISitecoreConnectionResolver? connectionResolver = null)
     {
         _configuration = configuration;
         _xConnectProvider = xConnectProvider;
         _logger = logger;
+        _connectionResolver = connectionResolver;
     }
 
-    private string? GetConnectionString() => _configuration["Sitecore:ReportingConnectionString"];
+    private async Task<SitecoreConnectionSettings> ResolveSettingsAsync(Guid? instanceId, CancellationToken ct) =>
+        _connectionResolver is not null
+            ? await _connectionResolver.ResolveAsync(instanceId, ct)
+            : SitecoreConnectionResolver.FromConfiguration(_configuration);
 
-    private async Task<SqlConnection?> OpenReadOnlyAsync(CancellationToken ct)
+    private async Task<SqlConnection?> OpenReadOnlyAsync(CancellationToken ct, Guid? instanceId = null)
     {
-        var cs = GetConnectionString();
+        var settings = await ResolveSettingsAsync(instanceId, ct);
+        var cs = settings.ReportingConnectionString;
         if (string.IsNullOrWhiteSpace(cs))
         {
             return null;
@@ -688,8 +695,10 @@ public class SitecoreReportingProvider : IAnalyticsProvider
         bool preferLeafName = false)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var masterCs = _configuration["Sitecore:MasterConnectionString"];
-        if (string.IsNullOrWhiteSpace(masterCs))
+        var settings = await ResolveSettingsAsync(null, ct);
+        var masterCs = settings.MasterConnectionString;
+        var refDataCs = settings.ReferenceDataConnectionString;
+        if (string.IsNullOrWhiteSpace(masterCs) && string.IsNullOrWhiteSpace(refDataCs))
         {
             return result;
         }
@@ -721,29 +730,66 @@ public class SitecoreReportingProvider : IAnalyticsProvider
 
         try
         {
-            var builder = new SqlConnectionStringBuilder(masterCs) { ApplicationIntent = ApplicationIntent.ReadOnly };
-            await using var conn = new SqlConnection(builder.ConnectionString);
-            await conn.OpenAsync(ct);
-
-            var paramNames = allGuids.Select((_, i) => $"@p{i}").ToList();
-            var sql = $"SELECT ID, Name FROM dbo.Items WHERE ID IN ({string.Join(", ", paramNames)});";
-            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 10 };
-
-            var idx = 0;
-            foreach (var g in allGuids)
+            var idToName = new Dictionary<Guid, string>();
+            if (!string.IsNullOrWhiteSpace(masterCs))
             {
-                cmd.Parameters.AddWithValue($"@p{idx++}", g);
+                var builder = new SqlConnectionStringBuilder(masterCs) { ApplicationIntent = ApplicationIntent.ReadOnly };
+                await using var conn = new SqlConnection(builder.ConnectionString);
+                await conn.OpenAsync(ct);
+
+                var paramNames = allGuids.Select((_, i) => $"@p{i}").ToList();
+                var sql = $"SELECT ID, Name FROM dbo.Items WHERE ID IN ({string.Join(", ", paramNames)});";
+                await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 10 };
+
+                var idx = 0;
+                foreach (var g in allGuids)
+                {
+                    cmd.Parameters.AddWithValue($"@p{idx++}", g);
+                }
+
+                await using var reader = await cmd.ExecuteReaderAsync(ct);
+                while (await reader.ReadAsync(ct))
+                {
+                    var id = reader.GetGuid(0);
+                    var name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                    if (!string.IsNullOrWhiteSpace(name))
+                    {
+                        idToName[id] = name;
+                    }
+                }
             }
 
-            var idToName = new Dictionary<Guid, string>();
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
+            var missingGuids = allGuids.Where(g => !idToName.ContainsKey(g)).ToList();
+            if (missingGuids.Count > 0 && !string.IsNullOrWhiteSpace(refDataCs))
             {
-                var id = reader.GetGuid(0);
-                var name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
-                if (!string.IsNullOrWhiteSpace(name))
+                try
                 {
-                    idToName[id] = name;
+                    var refBuilder = new SqlConnectionStringBuilder(refDataCs) { ApplicationIntent = ApplicationIntent.ReadOnly };
+                    await using var refConn = new SqlConnection(refBuilder.ConnectionString);
+                    await refConn.OpenAsync(ct);
+
+                    var refParams = missingGuids.Select((_, i) => $"@r{i}").ToList();
+                    var refSql = $"SELECT ID, Moniker FROM xdb_refdata.Definitions WHERE ID IN ({string.Join(", ", refParams)}) AND IsActive = 1;";
+                    await using var refCmd = new SqlCommand(refSql, refConn) { CommandTimeout = 10 };
+                    for (var i = 0; i < missingGuids.Count; i++)
+                    {
+                        refCmd.Parameters.AddWithValue($"@r{i}", missingGuids[i]);
+                    }
+
+                    await using var refReader = await refCmd.ExecuteReaderAsync(ct);
+                    while (await refReader.ReadAsync(ct))
+                    {
+                        var id = refReader.GetGuid(0);
+                        var moniker = refReader.IsDBNull(1) ? string.Empty : refReader.GetString(1);
+                        if (!string.IsNullOrWhiteSpace(moniker) && !Guid.TryParse(moniker, out _))
+                        {
+                            idToName[id] = moniker;
+                        }
+                    }
+                }
+                catch (Exception refEx)
+                {
+                    _logger.LogDebug(refEx, "ReferenceData fallback lookup skipped.");
                 }
             }
 
@@ -764,7 +810,7 @@ public class SitecoreReportingProvider : IAnalyticsProvider
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not resolve Sitecore item names from Master DB; falling back to IDs.");
+            _logger.LogWarning(ex, "Could not resolve Sitecore item names from Master/ReferenceData DB; falling back to IDs.");
         }
 
         return result;

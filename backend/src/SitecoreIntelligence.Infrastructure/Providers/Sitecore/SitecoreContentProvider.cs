@@ -13,20 +13,29 @@ public class SitecoreContentProvider : ISitecoreContentProvider
 {
     private readonly IConfiguration _configuration;
     private readonly ILogger<SitecoreContentProvider> _logger;
+    private readonly ISitecoreConnectionResolver? _connectionResolver;
 
     public string ProviderName => "SitecoreContentProvider (Read-Only Master/Web)";
     public bool IsMockData => false;
 
-    public SitecoreContentProvider(IConfiguration configuration, ILogger<SitecoreContentProvider> logger)
+    public SitecoreContentProvider(
+        IConfiguration configuration,
+        ILogger<SitecoreContentProvider> logger,
+        ISitecoreConnectionResolver? connectionResolver = null)
     {
         _configuration = configuration;
         _logger = logger;
+        _connectionResolver = connectionResolver;
     }
 
     public async Task<IReadOnlyList<ContentItemSummaryDto>> GetContentSummaryAsync(Guid? instanceId = null, CancellationToken ct = default)
     {
-        var masterCs = _configuration["Sitecore:MasterConnectionString"];
-        var webCs = _configuration["Sitecore:WebConnectionString"];
+        var settings = _connectionResolver is not null
+            ? await _connectionResolver.ResolveAsync(instanceId, ct)
+            : SitecoreConnectionResolver.FromConfiguration(_configuration);
+
+        var masterCs = settings.MasterConnectionString;
+        var webCs = settings.WebConnectionString;
 
         if (string.IsNullOrWhiteSpace(masterCs))
         {
@@ -35,7 +44,14 @@ public class SitecoreContentProvider : ISitecoreContentProvider
 
         try
         {
-            var masterItems = await ReadItemsAsync(masterCs, ct);
+            var contentRootPath = settings.ContentRootPath;
+            var excludedNames = (settings.ExcludedItemNames ?? "Data")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var excludedTemplates = (settings.ExcludedTemplatePatterns
+                ?? "Folder,Node,Main section,Dictionary folder,Dictionary entry,Media folder,%Answer%,%Question%,%Datasource%,%Settings%")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            var masterItems = await ReadItemsAsync(masterCs, contentRootPath, excludedNames, excludedTemplates, ct);
             var itemIds = masterItems.Select(m => m.Id).ToList();
             var webUpdatedMap = (!string.IsNullOrWhiteSpace(webCs) && itemIds.Count > 0)
                 ? await ReadItemUpdatedMapAsync(webCs, itemIds, ct)
@@ -64,40 +80,93 @@ public class SitecoreContentProvider : ISitecoreContentProvider
     }
 
     private static async Task<List<(Guid Id, string Name, string FullPath, string TemplateName, DateTime Updated, bool HasSeoMetadata)>> ReadItemsAsync(
-        string cs, CancellationToken ct)
+        string cs,
+        string? contentRootPath,
+        string[] excludedNames,
+        string[] excludedTemplates,
+        CancellationToken ct)
     {
         var builder = new SqlConnectionStringBuilder(cs) { ApplicationIntent = ApplicationIntent.ReadOnly };
         await using var conn = new SqlConnection(builder.ConnectionString);
         await conn.OpenAsync(ct);
 
-        const string sql = """
-            WITH HomeRoot AS (
-                SELECT h.ID, h.Name, h.TemplateID, h.Updated,
-                       CAST('/sitecore/content/' + s.Name + '/' + h.Name AS nvarchar(1000)) AS FullPath
-                FROM dbo.Items h
-                INNER JOIN dbo.Items s ON h.ParentID = s.ID
-                WHERE s.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
-                  AND s.Name = 'AACN Web'
-                  AND h.Name = 'Home'
-            ),
+        var rootSegments = ParseContentSegments(contentRootPath);
+        string homeRootCte;
+        var parameters = new List<SqlParameter>();
+
+        if (rootSegments.Length > 0)
+        {
+            // Walk exact path segments under /sitecore/content (0DE95AE4-41AB-4D01-9EB0-67441B7C2450)
+            var cteParts = new List<string>
+            {
+                "Seg0 AS (SELECT ID, Name, TemplateID, Updated, CAST('/sitecore/content/' + Name AS nvarchar(1000)) AS FullPath FROM dbo.Items WHERE ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND LOWER(Name) = LOWER(@seg0))"
+            };
+            parameters.Add(new SqlParameter("@seg0", rootSegments[0]));
+
+            for (var i = 1; i < rootSegments.Length; i++)
+            {
+                cteParts.Add(
+                    $"Seg{i} AS (SELECT c.ID, c.Name, c.TemplateID, c.Updated, CAST(p.FullPath + '/' + c.Name AS nvarchar(1000)) AS FullPath FROM dbo.Items c INNER JOIN Seg{i - 1} p ON c.ParentID = p.ID WHERE LOWER(c.Name) = LOWER(@seg{i}))");
+                parameters.Add(new SqlParameter($"@seg{i}", rootSegments[i]));
+            }
+
+            homeRootCte = string.Join(",\n", cteParts) + $",\nHomeRoot AS (SELECT ID, Name, TemplateID, Updated, FullPath, 0 AS Depth FROM Seg{rootSegments.Length - 1})";
+        }
+        else
+        {
+            // Auto-discover /sitecore/content/Home (classic) or /sitecore/content/<Site>/Home (SXA / multi-site)
+            homeRootCte = """
+                HomeRoot AS (
+                    SELECT h.ID, h.Name, h.TemplateID, h.Updated,
+                           CAST('/sitecore/content/' + h.Name AS nvarchar(1000)) AS FullPath,
+                           0 AS Depth
+                    FROM dbo.Items h
+                    WHERE h.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
+                      AND LOWER(h.Name) = 'home'
+                    UNION ALL
+                    SELECT h.ID, h.Name, h.TemplateID, h.Updated,
+                           CAST('/sitecore/content/' + s.Name + '/' + h.Name AS nvarchar(1000)) AS FullPath,
+                           0 AS Depth
+                    FROM dbo.Items h
+                    INNER JOIN dbo.Items s ON h.ParentID = s.ID
+                    WHERE s.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
+                      AND LOWER(h.Name) = 'home'
+                )
+                """;
+        }
+
+        var filterClauses = new List<string> { "pg.Name <> '*'", "LEN(pg.Name) > 1" };
+        for (var i = 0; i < excludedNames.Length; i++)
+        {
+            filterClauses.Add($"pg.Name <> @exName{i}");
+            parameters.Add(new SqlParameter($"@exName{i}", excludedNames[i]));
+        }
+        for (var i = 0; i < excludedTemplates.Length; i++)
+        {
+            var pattern = excludedTemplates[i];
+            if (pattern.Contains('%'))
+            {
+                filterClauses.Add($"ISNULL(t.Name, '') NOT LIKE @exTpl{i}");
+            }
+            else
+            {
+                filterClauses.Add($"ISNULL(t.Name, '') <> @exTpl{i}");
+            }
+            parameters.Add(new SqlParameter($"@exTpl{i}", pattern));
+        }
+
+        var sql = $"""
+            WITH {homeRootCte},
             Pages AS (
-                -- Home itself
-                SELECT ID, Name, TemplateID, Updated, FullPath FROM HomeRoot
+                SELECT ID, Name, TemplateID, Updated, FullPath, Depth FROM HomeRoot
                 UNION ALL
-                -- Direct children of /sitecore/content/AACN Web/Home
                 SELECT c.ID, c.Name, c.TemplateID, c.Updated,
-                       CAST(hr.FullPath + '/' + c.Name AS nvarchar(1000)) AS FullPath
+                       CAST(p.FullPath + '/' + c.Name AS nvarchar(1000)) AS FullPath,
+                       p.Depth + 1 AS Depth
                 FROM dbo.Items c
-                INNER JOIN HomeRoot hr ON c.ParentID = hr.ID
-                WHERE LEFT(c.Name, 2) <> '__'
-                UNION ALL
-                -- Grandchildren under /sitecore/content/AACN Web/Home
-                SELECT g.ID, g.Name, g.TemplateID, g.Updated,
-                       CAST(hr.FullPath + '/' + c.Name + '/' + g.Name AS nvarchar(1000)) AS FullPath
-                FROM dbo.Items g
-                INNER JOIN dbo.Items c ON g.ParentID = c.ID
-                INNER JOIN HomeRoot hr ON c.ParentID = hr.ID
-                WHERE LEFT(c.Name, 2) <> '__' AND LEFT(g.Name, 2) <> '__'
+                INNER JOIN Pages p ON c.ParentID = p.ID
+                WHERE p.Depth < 3
+                  AND LEFT(c.Name, 2) <> '__'
             )
             SELECT TOP (50)
                    pg.ID,
@@ -108,18 +177,12 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                    CAST(0 AS bit) AS HasSeoMetadata
             FROM Pages pg
             LEFT JOIN dbo.Items t ON pg.TemplateID = t.ID
-            WHERE pg.Name <> '*'
-              AND pg.Name <> 'Data'
-              AND LEN(pg.Name) > 1
-              AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section', 'Dictionary folder', 'Dictionary entry', 'Media folder')
-              AND ISNULL(t.Name, '') NOT LIKE '%Answer%'
-              AND ISNULL(t.Name, '') NOT LIKE '%Question%'
-              AND ISNULL(t.Name, '') NOT LIKE '%Datasource%'
-              AND ISNULL(t.Name, '') NOT LIKE '%Settings%'
+            WHERE {string.Join(" AND ", filterClauses)}
             ORDER BY pg.Updated DESC;
             """;
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
+        cmd.Parameters.AddRange(parameters.ToArray());
         var list = new List<(Guid Id, string Name, string FullPath, string TemplateName, DateTime Updated, bool HasSeoMetadata)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -249,5 +312,23 @@ public class SitecoreContentProvider : ISitecoreContentProvider
             }
         }
         return map;
+    }
+
+    private static string[] ParseContentSegments(string? contentRootPath)
+    {
+        if (string.IsNullOrWhiteSpace(contentRootPath))
+        {
+            return Array.Empty<string>();
+        }
+
+        var trimmed = contentRootPath.Trim().Trim('/');
+        if (trimmed.StartsWith("sitecore/content", StringComparison.OrdinalIgnoreCase))
+        {
+            trimmed = trimmed["sitecore/content".Length..].Trim('/');
+        }
+
+        return string.IsNullOrWhiteSpace(trimmed)
+            ? Array.Empty<string>()
+            : trimmed.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 }

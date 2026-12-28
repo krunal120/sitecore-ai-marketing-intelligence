@@ -169,7 +169,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Menu className="h-5 w-5" />
             </button>
             <span className="text-xs font-medium px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-              Sitecore XP 10.5 External Platform
+              Sitecore External Analytics Platform
             </span>
           </div>
 

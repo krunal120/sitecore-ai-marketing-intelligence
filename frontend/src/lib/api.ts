@@ -139,4 +139,62 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  getInstanceConnections: (id: string) =>
+    request<{
+      instanceId: string;
+      hasMaster: boolean;
+      hasWeb: boolean;
+      hasReporting: boolean;
+      hasReferenceData: boolean;
+      xConnectUrl: string;
+      xConnectCertThumbprint: string;
+      hasXConnectPfx: boolean;
+      contentRootPath: string;
+      excludedItemNames: string;
+      excludedTemplatePatterns: string;
+    }>(`/api/datasources/instances/${id}/connections`),
+
+  updateInstanceConnections: (
+    id: string,
+    payload: {
+      masterConnectionString?: string;
+      webConnectionString?: string;
+      reportingConnectionString?: string;
+      referenceDataConnectionString?: string;
+      xConnectUrl?: string;
+      xConnectCertThumbprint?: string;
+      xConnectCertBase64?: string;
+      xConnectCertPassword?: string;
+      contentRootPath?: string;
+      excludedItemNames?: string;
+      excludedTemplatePatterns?: string;
+    }
+  ) =>
+    request<{ saved: boolean; instanceId: string }>(`/api/datasources/instances/${id}/connections`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
+  setDefaultInstance: (id: string) =>
+    request<{ defaultInstanceId: string }>(`/api/datasources/instances/${id}/default`, {
+      method: "POST",
+    }),
+
+  testInstanceConnection: (payload: {
+    masterConnectionString?: string;
+    webConnectionString?: string;
+    reportingConnectionString?: string;
+    referenceDataConnectionString?: string;
+    xConnectUrl?: string;
+    xConnectCertThumbprint?: string;
+    xConnectCertBase64?: string;
+    xConnectCertPassword?: string;
+  }) =>
+    request<{
+      results: Array<{ name: string; status: string; latencyMs: number; message: string }>;
+    }>("/api/datasources/instances/test-connection", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

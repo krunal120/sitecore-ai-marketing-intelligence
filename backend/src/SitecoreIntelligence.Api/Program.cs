@@ -31,6 +31,9 @@ var connectionString = builder.Configuration.GetConnectionString("AppDatabase")
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(connectionString));
+builder.Services.AddDataProtection();
+builder.Services.AddScoped<SitecoreConnectionResolver>();
+builder.Services.AddScoped<ISitecoreConnectionResolver>(sp => sp.GetRequiredService<SitecoreConnectionResolver>());
 
 // Analytics Provider Selection via Configuration (Mock vs Sitecore)
 var providerMode = builder.Configuration["Analytics:Provider"] ?? "Mock";
