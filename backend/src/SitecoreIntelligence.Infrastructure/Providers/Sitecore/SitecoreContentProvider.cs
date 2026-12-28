@@ -76,7 +76,7 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                        CAST('/sitecore/content/' + i.Name AS nvarchar(1000)) AS FullPath
                 FROM dbo.Items i
                 WHERE i.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
-                  AND i.Name NOT LIKE '__%'
+                  AND LEFT(i.Name, 2) <> '__'
                 UNION ALL
                 -- Level 2: site pages under Level 1 (e.g. /sitecore/content/AACN Web/Home, /Blogs)
                 SELECT c.ID, c.Name, c.TemplateID, c.Updated,
@@ -85,9 +85,9 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                 INNER JOIN (
                     SELECT ID, CAST('/sitecore/content/' + Name AS nvarchar(1000)) AS FullPath
                     FROM dbo.Items
-                    WHERE ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND Name NOT LIKE '__%'
+                    WHERE ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND LEFT(Name, 2) <> '__'
                 ) p ON c.ParentID = p.ID
-                WHERE c.Name NOT LIKE '__%'
+                WHERE LEFT(c.Name, 2) <> '__'
                 UNION ALL
                 -- Level 3: sub-pages under Level 2
                 SELECT g.ID, g.Name, g.TemplateID, g.Updated,
@@ -97,9 +97,9 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                     SELECT c.ID, CAST('/sitecore/content/' + s.Name + '/' + c.Name AS nvarchar(1000)) AS FullPath
                     FROM dbo.Items c
                     INNER JOIN dbo.Items s ON c.ParentID = s.ID
-                    WHERE s.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND c.Name NOT LIKE '__%'
+                    WHERE s.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND LEFT(c.Name, 2) <> '__'
                 ) p2 ON g.ParentID = p2.ID
-                WHERE g.Name NOT LIKE '__%'
+                WHERE LEFT(g.Name, 2) <> '__'
             )
             SELECT TOP (50)
                    pg.ID,
