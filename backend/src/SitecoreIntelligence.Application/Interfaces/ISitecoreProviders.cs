@@ -14,6 +14,7 @@ public interface ISitecoreXConnectProvider
     string ProviderName { get; }
     bool IsMockData { get; }
     Task<IReadOnlyList<VisitorJourneySummaryDto>> GetVisitorJourneysAsync(DateRangeQuery query, CancellationToken ct = default);
+    Task<long?> GetUniqueVisitorsCountAsync(DateRangeQuery query, CancellationToken ct = default);
 }
 
 public interface ISitecoreReferenceDataProvider

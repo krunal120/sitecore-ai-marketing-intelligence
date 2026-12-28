@@ -32,7 +32,8 @@ public class AnalyticsServiceTests
     public async Task GetDashboardOverviewAsync_WithSitecoreStubProvider_MarksMetricsUnavailable()
     {
         var config = new Mock<IConfiguration>();
-        var provider = new SitecoreReportingProvider(config.Object, NullLogger<SitecoreReportingProvider>.Instance);
+        var xConnect = new SitecoreXConnectProvider(config.Object, NullLogger<SitecoreXConnectProvider>.Instance);
+        var provider = new SitecoreReportingProvider(config.Object, xConnect, NullLogger<SitecoreReportingProvider>.Instance);
         var service = new AnalyticsService(provider);
 
         var overview = await service.GetDashboardOverviewAsync("last_7_days", null, null);

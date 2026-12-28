@@ -115,6 +115,56 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
         }
     }
 
+    public async Task<long?> GetUniqueVisitorsCountAsync(DateRangeQuery query, CancellationToken ct = default)
+    {
+        var baseUrl = _configuration["Sitecore:XConnectUrl"]?.TrimEnd('/');
+        if (string.IsNullOrWhiteSpace(baseUrl))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var client = CreateClient(_configuration);
+            var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            var endIso = query.EndDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            var url = $"{baseUrl}/odata/Interactions?$top=2000&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=ContactId";
+
+            using var resp = await client.GetAsync(url, ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("xConnect OData ContactId query returned {StatusCode}", resp.StatusCode);
+                return null;
+            }
+
+            using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            if (!doc.RootElement.TryGetProperty("value", out var interactions))
+            {
+                return null;
+            }
+
+            var distinctContacts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var interaction in interactions.EnumerateArray())
+            {
+                if (interaction.TryGetProperty("ContactId", out var cEl) && cEl.ValueKind == JsonValueKind.String)
+                {
+                    var id = cEl.GetString();
+                    if (!string.IsNullOrWhiteSpace(id))
+                    {
+                        distinctContacts.Add(id);
+                    }
+                }
+            }
+
+            return distinctContacts.Count;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to query unique visitors from xConnect Contacts.");
+            return null;
+        }
+    }
+
     public static HttpClient CreateClient(IConfiguration configuration)
     {
         var handler = new HttpClientHandler();

@@ -37,6 +37,9 @@ public class MockSitecoreXConnectProvider : ISitecoreXConnectProvider
         ];
         return Task.FromResult(journeys);
     }
+
+    public Task<long?> GetUniqueVisitorsCountAsync(DateRangeQuery query, CancellationToken ct = default)
+        => Task.FromResult<long?>(34_180);
 }
 
 public class MockSitecoreReferenceDataProvider : ISitecoreReferenceDataProvider

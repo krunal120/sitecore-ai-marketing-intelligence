@@ -13,6 +13,7 @@ namespace SitecoreIntelligence.Infrastructure.Providers.Sitecore;
 public class SitecoreReportingProvider : IAnalyticsProvider
 {
     private readonly IConfiguration _configuration;
+    private readonly ISitecoreXConnectProvider _xConnectProvider;
     private readonly ILogger<SitecoreReportingProvider> _logger;
 
     public string ProviderName => "SitecoreReportingProvider (Read-Only XP 10.5)";
@@ -20,9 +21,11 @@ public class SitecoreReportingProvider : IAnalyticsProvider
 
     public SitecoreReportingProvider(
         IConfiguration configuration,
+        ISitecoreXConnectProvider xConnectProvider,
         ILogger<SitecoreReportingProvider> logger)
     {
         _configuration = configuration;
+        _xConnectProvider = xConnectProvider;
         _logger = logger;
     }
 
@@ -68,6 +71,11 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             var currBounces = await QueryTotalBouncesAsync(conn, query.StartDateUtc, query.EndDateUtc, ct);
             var prevBounces = await QueryTotalBouncesAsync(conn, prevStart, prevEnd, ct);
 
+            var currUnique = await _xConnectProvider.GetUniqueVisitorsCountAsync(query, ct);
+            var prevUnique = currUnique.HasValue
+                ? await _xConnectProvider.GetUniqueVisitorsCountAsync(new DateRangeQuery(prevStart, prevEnd, "previous_period", query.SitecoreInstanceId), ct)
+                : null;
+
             var avgEng = current.Visits > 0 ? Math.Round((double)current.EngagementValue / current.Visits, 2) : 0;
             var prevAvgEng = previous.Visits > 0 ? Math.Round((double)previous.EngagementValue / previous.Visits, 2) : 0;
 
@@ -80,8 +88,10 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             return new KpiComparisonDto(
                 TotalVisits: new MetricValue<long>(current.Visits, true),
                 VisitsChangePercent: CalcPctChange(current.Visits, previous.Visits),
-                UniqueVisitors: new MetricValue<long>(null, false, "Unique visitors require xConnect contact aggregation; Fact_SystemMetrics stores visit totals."),
-                UniqueVisitorsChangePercent: null,
+                UniqueVisitors: currUnique.HasValue
+                    ? new MetricValue<long>(currUnique.Value, true)
+                    : new MetricValue<long>(null, false, "Configure xConnect URL & certificate to retrieve unique visitor counts."),
+                UniqueVisitorsChangePercent: (currUnique.HasValue && prevUnique.HasValue) ? CalcPctChange(currUnique.Value, prevUnique.Value) : null,
                 PageViews: new MetricValue<long>(current.PageViews, true),
                 PageViewsChangePercent: CalcPctChange(current.PageViews, previous.PageViews),
                 AvgEngagementScore: new MetricValue<double>(avgEng, true),
