@@ -233,21 +233,26 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             cmd.Parameters.AddWithValue("@StartDate", query.StartDateUtc);
             cmd.Parameters.AddWithValue("@EndDate", query.EndDateUtc);
 
-            var list = new List<CampaignPerformanceDto>();
+            var raw = new List<(string Key, long Visits, long EngVal, long Conversions)>();
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                var key = reader.GetString(0);
-                var visits = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
-                var engVal = reader.IsDBNull(2) ? 0 : reader.GetInt64(2);
-                var conversions = reader.IsDBNull(3) ? 0 : reader.GetInt64(3);
-
-                var engScore = visits > 0 ? Math.Round((double)engVal / visits, 1) : 0;
-                var convRate = visits > 0 ? Math.Round((double)conversions / visits * 100, 2) : 0;
-
-                list.Add(new CampaignPerformanceDto(key, key, "Sitecore Campaign", visits, engScore, conversions, convRate));
+                raw.Add((
+                    reader.GetString(0),
+                    reader.IsDBNull(1) ? 0 : reader.GetInt64(1),
+                    reader.IsDBNull(2) ? 0 : reader.GetInt64(2),
+                    reader.IsDBNull(3) ? 0 : reader.GetInt64(3)
+                ));
             }
-            return list;
+
+            var nameMap = await ResolveItemNamesFromMasterAsync(raw.Select(r => r.Key), ct);
+            return raw.Select(r =>
+            {
+                var engScore = r.Visits > 0 ? Math.Round((double)r.EngVal / r.Visits, 1) : 0;
+                var convRate = r.Visits > 0 ? Math.Round((double)r.Conversions / r.Visits * 100, 2) : 0;
+                var displayName = nameMap.TryGetValue(r.Key, out var n) ? n : r.Key;
+                return new CampaignPerformanceDto(r.Key, displayName, "Sitecore Campaign", r.Visits, engScore, r.Conversions, convRate);
+            }).ToList();
         }
         catch (Exception ex)
         {
@@ -280,19 +285,25 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             cmd.Parameters.AddWithValue("@StartDate", query.StartDateUtc);
             cmd.Parameters.AddWithValue("@EndDate", query.EndDateUtc);
 
-            var list = new List<GoalConversionDto>();
+            var raw = new List<(string Key, long Conversions, long Visits, long EngVal)>();
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                var key = reader.GetString(0);
-                var conversions = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
-                var visits = reader.IsDBNull(2) ? 0 : reader.GetInt64(2);
-                var engVal = reader.IsDBNull(3) ? 0 : reader.GetInt64(3);
-                var rate = visits > 0 ? Math.Round((double)conversions / visits * 100, 2) : 0;
-
-                list.Add(new GoalConversionDto(key, key, conversions, rate, engVal));
+                raw.Add((
+                    reader.GetString(0),
+                    reader.IsDBNull(1) ? 0 : reader.GetInt64(1),
+                    reader.IsDBNull(2) ? 0 : reader.GetInt64(2),
+                    reader.IsDBNull(3) ? 0 : reader.GetInt64(3)
+                ));
             }
-            return list;
+
+            var nameMap = await ResolveItemNamesFromMasterAsync(raw.Select(r => r.Key), ct);
+            return raw.Select(r =>
+            {
+                var rate = r.Visits > 0 ? Math.Round((double)r.Conversions / r.Visits * 100, 2) : 0;
+                var displayName = nameMap.TryGetValue(r.Key, out var n) ? n : r.Key;
+                return new GoalConversionDto(r.Key, displayName, r.Conversions, rate, r.EngVal);
+            }).ToList();
         }
         catch (Exception ex)
         {
@@ -576,6 +587,66 @@ public class SitecoreReportingProvider : IAnalyticsProvider
         cmd.Parameters.AddWithValue("@EndDate", end);
         var val = await cmd.ExecuteScalarAsync(ct);
         return val is long l ? l : Convert.ToInt64(val ?? 0);
+    }
+
+    private async Task<Dictionary<string, string>> ResolveItemNamesFromMasterAsync(
+        IEnumerable<string> keys,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var masterCs = _configuration["Sitecore:MasterConnectionString"];
+        if (string.IsNullOrWhiteSpace(masterCs))
+        {
+            return result;
+        }
+
+        var guidMap = new Dictionary<Guid, string>();
+        foreach (var k in keys)
+        {
+            if (Guid.TryParse(k, out var g) && !guidMap.ContainsKey(g))
+            {
+                guidMap[g] = k;
+            }
+        }
+
+        if (guidMap.Count == 0)
+        {
+            return result;
+        }
+
+        try
+        {
+            var builder = new SqlConnectionStringBuilder(masterCs) { ApplicationIntent = ApplicationIntent.ReadOnly };
+            await using var conn = new SqlConnection(builder.ConnectionString);
+            await conn.OpenAsync(ct);
+
+            var paramNames = guidMap.Keys.Select((_, i) => $"@p{i}").ToList();
+            var sql = $"SELECT ID, Name FROM dbo.Items WHERE ID IN ({string.Join(", ", paramNames)});";
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 10 };
+
+            var idx = 0;
+            foreach (var g in guidMap.Keys)
+            {
+                cmd.Parameters.AddWithValue($"@p{idx++}", g);
+            }
+
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var id = reader.GetGuid(0);
+                var name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+                if (!string.IsNullOrWhiteSpace(name) && guidMap.TryGetValue(id, out var origKey))
+                {
+                    result[origKey] = name;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not resolve Sitecore item names from Master DB; falling back to IDs.");
+        }
+
+        return result;
     }
 
     private static double? CalcPctChange(double current, double previous)
