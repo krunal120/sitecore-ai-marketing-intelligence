@@ -163,7 +163,7 @@ public class AICompletionService : IAICompletionService
                 }
 
                 var status = (int)lastResp.StatusCode;
-                if (status != 503 && status != 429 && status != 404)
+                if (status != 503 && status != 429 && status != 404 && status != 400)
                 {
                     lastResp.EnsureSuccessStatusCode();
                 }
@@ -217,10 +217,16 @@ public class AICompletionService : IAICompletionService
                 var supportsGenerate = m.TryGetProperty("supportedGenerationMethods", out var methods) &&
                     methods.EnumerateArray().Any(x => string.Equals(x.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase));
 
-                if (supportsGenerate && shortName.Contains("flash", StringComparison.OrdinalIgnoreCase))
+                if (!supportsGenerate) continue;
+                var lower = shortName.ToLowerInvariant();
+                if (!lower.Contains("flash")) continue;
+                if (lower.Contains("tts") || lower.Contains("image") || lower.Contains("audio") ||
+                    lower.Contains("robotics") || lower.Contains("computer") || lower.Contains("embedding"))
                 {
-                    result.Add(shortName);
+                    continue;
                 }
+
+                result.Add(shortName);
             }
         }
         catch (Exception ex)
@@ -228,6 +234,10 @@ public class AICompletionService : IAICompletionService
             _logger.LogDebug(ex, "Failed to list Gemini models.");
         }
 
-        return result.Take(4).ToList();
+        return result
+            .OrderBy(n => n.Contains("preview", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+            .ThenBy(n => n.Contains("lite", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+            .Take(4)
+            .ToList();
     }
 }
