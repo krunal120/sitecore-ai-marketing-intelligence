@@ -70,36 +70,33 @@ public class SitecoreContentProvider : ISitecoreContentProvider
         await conn.OpenAsync(ct);
 
         const string sql = """
-            WITH Pages AS (
-                -- Level 1: children of /sitecore/content (e.g. AACN Web, Home)
-                SELECT i.ID, i.Name, i.TemplateID, i.Updated,
-                       CAST('/sitecore/content/' + i.Name AS nvarchar(1000)) AS FullPath
-                FROM dbo.Items i
-                WHERE i.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
-                  AND LEFT(i.Name, 2) <> '__'
+            WITH HomeRoot AS (
+                SELECT h.ID, h.Name, h.TemplateID, h.Updated,
+                       CAST('/sitecore/content/' + s.Name + '/' + h.Name AS nvarchar(1000)) AS FullPath
+                FROM dbo.Items h
+                INNER JOIN dbo.Items s ON h.ParentID = s.ID
+                WHERE s.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
+                  AND s.Name = 'AACN Web'
+                  AND h.Name = 'Home'
+            ),
+            Pages AS (
+                -- Home itself
+                SELECT ID, Name, TemplateID, Updated, FullPath FROM HomeRoot
                 UNION ALL
-                -- Level 2: site pages under Level 1 (e.g. /sitecore/content/AACN Web/Home, /Blogs)
+                -- Direct children of /sitecore/content/AACN Web/Home
                 SELECT c.ID, c.Name, c.TemplateID, c.Updated,
-                       CAST(p.FullPath + '/' + c.Name AS nvarchar(1000)) AS FullPath
+                       CAST(hr.FullPath + '/' + c.Name AS nvarchar(1000)) AS FullPath
                 FROM dbo.Items c
-                INNER JOIN (
-                    SELECT ID, CAST('/sitecore/content/' + Name AS nvarchar(1000)) AS FullPath
-                    FROM dbo.Items
-                    WHERE ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND LEFT(Name, 2) <> '__'
-                ) p ON c.ParentID = p.ID
+                INNER JOIN HomeRoot hr ON c.ParentID = hr.ID
                 WHERE LEFT(c.Name, 2) <> '__'
                 UNION ALL
-                -- Level 3: sub-pages under Level 2
+                -- Grandchildren under /sitecore/content/AACN Web/Home
                 SELECT g.ID, g.Name, g.TemplateID, g.Updated,
-                       CAST(p2.FullPath + '/' + g.Name AS nvarchar(1000)) AS FullPath
+                       CAST(hr.FullPath + '/' + c.Name + '/' + g.Name AS nvarchar(1000)) AS FullPath
                 FROM dbo.Items g
-                INNER JOIN (
-                    SELECT c.ID, CAST('/sitecore/content/' + s.Name + '/' + c.Name AS nvarchar(1000)) AS FullPath
-                    FROM dbo.Items c
-                    INNER JOIN dbo.Items s ON c.ParentID = s.ID
-                    WHERE s.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND LEFT(c.Name, 2) <> '__'
-                ) p2 ON g.ParentID = p2.ID
-                WHERE LEFT(g.Name, 2) <> '__'
+                INNER JOIN dbo.Items c ON g.ParentID = c.ID
+                INNER JOIN HomeRoot hr ON c.ParentID = hr.ID
+                WHERE LEFT(c.Name, 2) <> '__' AND LEFT(g.Name, 2) <> '__'
             )
             SELECT TOP (50)
                    pg.ID,
