@@ -120,14 +120,28 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             if (conn is null) return Array.Empty<TrafficTrendPointDto>();
 
             const string sql = """
-                SELECT CAST([Date] AS date) AS MetricDate,
-                       SUM(CAST(TotalVisits AS bigint)) AS Visits,
-                       SUM(CAST(TotalPageviews AS bigint)) AS PageViews,
-                       SUM(CAST(TotalEngagementValue AS bigint)) AS EngagementValue
-                FROM dbo.Fact_SystemMetrics
-                WHERE [Date] >= @StartDate AND [Date] <= @EndDate
-                GROUP BY CAST([Date] AS date)
-                ORDER BY MetricDate ASC;
+                SELECT sm.MetricDate,
+                       sm.Visits,
+                       sm.PageViews,
+                       ISNULL(gm.Conversions, 0) AS Conversions,
+                       sm.EngagementValue
+                FROM (
+                    SELECT CAST([Date] AS date) AS MetricDate,
+                           SUM(CAST(TotalVisits AS bigint)) AS Visits,
+                           SUM(CAST(TotalPageviews AS bigint)) AS PageViews,
+                           SUM(CAST(TotalEngagementValue AS bigint)) AS EngagementValue
+                    FROM dbo.Fact_SystemMetrics
+                    WHERE [Date] >= @StartDate AND [Date] <= @EndDate
+                    GROUP BY CAST([Date] AS date)
+                ) sm
+                LEFT JOIN (
+                    SELECT CAST([Date] AS date) AS MetricDate,
+                           SUM(CAST(Conversions AS bigint)) AS Conversions
+                    FROM dbo.Fact_GoalMetrics
+                    WHERE [Date] >= @StartDate AND [Date] <= @EndDate
+                    GROUP BY CAST([Date] AS date)
+                ) gm ON sm.MetricDate = gm.MetricDate
+                ORDER BY sm.MetricDate ASC;
                 """;
 
             await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
@@ -141,10 +155,11 @@ public class SitecoreReportingProvider : IAnalyticsProvider
                 var date = reader.GetDateTime(0).ToString("yyyy-MM-dd");
                 var visits = reader.IsDBNull(1) ? 0 : reader.GetInt64(1);
                 var pageViews = reader.IsDBNull(2) ? 0 : reader.GetInt64(2);
-                var eng = reader.IsDBNull(3) ? 0 : reader.GetInt64(3);
+                var conversions = reader.IsDBNull(3) ? 0 : reader.GetInt64(3);
+                var eng = reader.IsDBNull(4) ? 0 : reader.GetInt64(4);
                 var avgEng = visits > 0 ? Math.Round((double)eng / visits, 1) : 0;
 
-                list.Add(new TrafficTrendPointDto(date, visits, pageViews, 0, avgEng));
+                list.Add(new TrafficTrendPointDto(date, visits, pageViews, conversions, avgEng));
             }
             return list;
         }
