@@ -5,6 +5,7 @@ using SitecoreIntelligence.Application.DTOs;
 using SitecoreIntelligence.Application.Interfaces;
 using SitecoreIntelligence.Domain.Enums;
 using SitecoreIntelligence.Infrastructure.Persistence;
+using SitecoreIntelligence.Infrastructure.Providers.Sitecore;
 
 namespace SitecoreIntelligence.Infrastructure.Diagnostics;
 
@@ -65,17 +66,7 @@ public class AnalyticsDataSourceHealthService : IAnalyticsDataSourceHealth
         sources.Add(await CheckSqlSourceAsync("Sitecore Web DB", DataSourceType.WebDb, _configuration["Sitecore:WebConnectionString"], now, ct));
 
         var xConnectUrl = _configuration["Sitecore:XConnectUrl"];
-        sources.Add(new DataSourceStatusDto(
-            "Sitecore xConnect Service",
-            DataSourceType.XConnect,
-            string.IsNullOrWhiteSpace(xConnectUrl) ? ConnectionHealthStatus.NotConfigured : ConnectionHealthStatus.Degraded,
-            IsReadOnly: true,
-            string.IsNullOrWhiteSpace(xConnectUrl)
-                ? (_analyticsProvider.IsMockData ? "Using Mock xConnect provider in Development." : "xConnect URL is not configured.")
-                : "Configured (live verification scheduled in Phase 5).",
-            0,
-            now
-        ));
+        sources.Add(await CheckXConnectSourceAsync(xConnectUrl, now, ct));
 
         // 3. AI Provider Configuration (OpenAI / Gemini)
         var openAiKey = _configuration["OpenAI:ApiKey"];
@@ -143,6 +134,42 @@ public class AnalyticsDataSourceHealthService : IAnalyticsDataSourceHealth
         {
             sw.Stop();
             return new DataSourceStatusDto(name, type, ConnectionHealthStatus.Unavailable, true, $"Connection failed: {ex.Message}", sw.ElapsedMilliseconds, checkedAt);
+        }
+    }
+
+    private async Task<DataSourceStatusDto> CheckXConnectSourceAsync(
+        string? xConnectUrl,
+        DateTime checkedAt,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(xConnectUrl))
+        {
+            return new DataSourceStatusDto(
+                "Sitecore xConnect Service",
+                DataSourceType.XConnect,
+                ConnectionHealthStatus.NotConfigured,
+                IsReadOnly: true,
+                _analyticsProvider.IsMockData ? "Using Mock xConnect provider in Development." : "xConnect URL is not configured.",
+                0,
+                checkedAt
+            );
+        }
+
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            using var client = SitecoreXConnectProvider.CreateClient(_configuration);
+            using var resp = await client.GetAsync($"{xConnectUrl.TrimEnd('/')}/odata/$metadata", ct);
+            sw.Stop();
+
+            return resp.IsSuccessStatusCode
+                ? new DataSourceStatusDto("Sitecore xConnect Service", DataSourceType.XConnect, ConnectionHealthStatus.Healthy, true, "Read-only xConnect OData verified.", sw.ElapsedMilliseconds, checkedAt)
+                : new DataSourceStatusDto("Sitecore xConnect Service", DataSourceType.XConnect, ConnectionHealthStatus.Degraded, true, $"xConnect returned HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).", sw.ElapsedMilliseconds, checkedAt);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            return new DataSourceStatusDto("Sitecore xConnect Service", DataSourceType.XConnect, ConnectionHealthStatus.Unavailable, true, $"xConnect connection failed: {ex.Message}", sw.ElapsedMilliseconds, checkedAt);
         }
     }
 }

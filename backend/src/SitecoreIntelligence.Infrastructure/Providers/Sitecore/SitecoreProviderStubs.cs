@@ -1,16 +1,6 @@
-using SitecoreIntelligence.Application.DTOs;
 using SitecoreIntelligence.Application.Interfaces;
 
 namespace SitecoreIntelligence.Infrastructure.Providers.Sitecore;
-
-public class SitecoreXConnectProvider : ISitecoreXConnectProvider
-{
-    public string ProviderName => "SitecoreXConnectProvider (Read-Only xConnect)";
-    public bool IsMockData => false;
-
-    public Task<IReadOnlyList<VisitorJourneySummaryDto>> GetVisitorJourneysAsync(DateRangeQuery query, CancellationToken ct = default)
-        => Task.FromResult<IReadOnlyList<VisitorJourneySummaryDto>>(Array.Empty<VisitorJourneySummaryDto>());
-}
 
 public class SitecoreReferenceDataProvider : ISitecoreReferenceDataProvider
 {
