@@ -138,7 +138,18 @@ public class AICompletionService : IAICompletionService
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 lastResp?.Dispose();
-                lastResp = await client.PostAsJsonAsync(endpoint, body, ct);
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                attemptCts.CancelAfter(TimeSpan.FromSeconds(15));
+                try
+                {
+                    lastResp = await client.PostAsJsonAsync(endpoint, body, attemptCts.Token);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning("Gemini model {Model} timed out after 15s; falling back.", model);
+                    break;
+                }
+
                 if (lastResp.IsSuccessStatusCode)
                 {
                     using var doc = await JsonDocument.ParseAsync(await lastResp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);

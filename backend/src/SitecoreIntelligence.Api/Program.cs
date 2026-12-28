@@ -54,11 +54,11 @@ else
 
 builder.Services.AddHttpClient("OpenAI", client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(90);
 });
 builder.Services.AddHttpClient("Gemini", client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(45);
+    client.Timeout = TimeSpan.FromSeconds(90);
 });
 builder.Services.AddScoped<AnalyticsService>();
 builder.Services.AddScoped<IAnalyticsToolExecutor, AnalyticsToolRegistry>();
