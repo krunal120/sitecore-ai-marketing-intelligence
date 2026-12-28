@@ -609,7 +609,10 @@ public class SitecoreReportingProvider : IAnalyticsProvider
         [Guid.Parse("13d1c23f-441b-407f-880e-3386f233c79e")] = "Organic Social",
         [Guid.Parse("63188424-47b6-4b11-88a5-e20885a2648b")] = "Paid Social",
         [Guid.Parse("b3e0a4c7-1e8e-4e64-9a4e-33b0a33f6b72")] = "Email",
-        [Guid.Parse("3a192a49-45a2-410d-84a2-8827651178c5")] = "Display"
+        [Guid.Parse("3a192a49-45a2-410d-84a2-8827651178c5")] = "Display",
+        [Guid.Parse("3648772f-0cb9-4b90-9e65-a97b2c729008")] = "Offline",
+        [Guid.Parse("cf4f6efb-4bd5-417b-b2ac-b38ed03fe9e2")] = "Offline",
+        [Guid.Parse("a5d2d58e-8716-4aeb-bab5-6905aa148f9d")] = "Offline / Other"
     };
 
     private async Task<Dictionary<string, string>> ResolveItemNamesFromMasterAsync(
