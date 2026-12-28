@@ -157,23 +157,35 @@ public class DataSourcesController : ControllerBase
         var xcCfg = _connectionResolver.UnprotectConfig(
             instance.DataSources.FirstOrDefault(d => d.Type == DataSourceType.XConnect)?.EncryptedConnectionConfig);
 
+        var envFallback = instance.IsDefault ? SitecoreConnectionResolver.FromConfiguration(_configuration) : null;
+
+        var masterCs = masterCfg?.ConnectionString ?? envFallback?.MasterConnectionString ?? string.Empty;
+        var webCs = webCfg?.ConnectionString ?? envFallback?.WebConnectionString ?? string.Empty;
+        var repCs = repCfg?.ConnectionString ?? envFallback?.ReportingConnectionString ?? string.Empty;
+        var refCs = repCfg?.ReferenceDataConnectionString ?? envFallback?.ReferenceDataConnectionString ?? string.Empty;
+        var xcUrl = xcCfg?.EndpointUrl ?? envFallback?.XConnectUrl ?? string.Empty;
+        var xcThumb = xcCfg?.CertificateThumbprint ?? envFallback?.XConnectCertThumbprint ?? string.Empty;
+        var rootPath = masterCfg?.ContentRootPath ?? envFallback?.ContentRootPath ?? string.Empty;
+        var exNames = masterCfg?.ExcludedItemNames ?? envFallback?.ExcludedItemNames ?? string.Empty;
+        var exTemplates = masterCfg?.ExcludedTemplatePatterns ?? envFallback?.ExcludedTemplatePatterns ?? string.Empty;
+
         return Ok(new
         {
             instanceId = instance.Id,
-            hasMaster = !string.IsNullOrWhiteSpace(masterCfg?.ConnectionString),
-            hasWeb = !string.IsNullOrWhiteSpace(webCfg?.ConnectionString),
-            hasReporting = !string.IsNullOrWhiteSpace(repCfg?.ConnectionString),
-            hasReferenceData = !string.IsNullOrWhiteSpace(repCfg?.ReferenceDataConnectionString),
-            masterConnectionString = masterCfg?.ConnectionString ?? string.Empty,
-            webConnectionString = webCfg?.ConnectionString ?? string.Empty,
-            reportingConnectionString = repCfg?.ConnectionString ?? string.Empty,
-            referenceDataConnectionString = repCfg?.ReferenceDataConnectionString ?? string.Empty,
-            xConnectUrl = xcCfg?.EndpointUrl ?? string.Empty,
-            xConnectCertThumbprint = xcCfg?.CertificateThumbprint ?? string.Empty,
+            hasMaster = !string.IsNullOrWhiteSpace(masterCs),
+            hasWeb = !string.IsNullOrWhiteSpace(webCs),
+            hasReporting = !string.IsNullOrWhiteSpace(repCs),
+            hasReferenceData = !string.IsNullOrWhiteSpace(refCs),
+            masterConnectionString = masterCs,
+            webConnectionString = webCs,
+            reportingConnectionString = repCs,
+            referenceDataConnectionString = refCs,
+            xConnectUrl = xcUrl,
+            xConnectCertThumbprint = xcThumb,
             hasXConnectPfx = !string.IsNullOrWhiteSpace(xcCfg?.CertificateBase64),
-            contentRootPath = masterCfg?.ContentRootPath ?? string.Empty,
-            excludedItemNames = masterCfg?.ExcludedItemNames ?? string.Empty,
-            excludedTemplatePatterns = masterCfg?.ExcludedTemplatePatterns ?? string.Empty
+            contentRootPath = rootPath,
+            excludedItemNames = exNames,
+            excludedTemplatePatterns = exTemplates
         });
     }
 
