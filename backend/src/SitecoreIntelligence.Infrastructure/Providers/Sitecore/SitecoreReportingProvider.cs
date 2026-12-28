@@ -606,16 +606,27 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             return result;
         }
 
-        var guidMap = new Dictionary<Guid, string>();
+        var keyParts = new Dictionary<string, List<Guid>>(StringComparer.OrdinalIgnoreCase);
+        var allGuids = new HashSet<Guid>();
+
         foreach (var k in keys)
         {
-            if (Guid.TryParse(k, out var g) && !guidMap.ContainsKey(g))
+            var guids = new List<Guid>();
+            foreach (var segment in k.Split('_', StringSplitOptions.RemoveEmptyEntries))
             {
-                guidMap[g] = k;
+                if (Guid.TryParse(segment, out var g) && g != Guid.Empty)
+                {
+                    guids.Add(g);
+                    allGuids.Add(g);
+                }
+            }
+            if (guids.Count > 0)
+            {
+                keyParts[k] = guids;
             }
         }
 
-        if (guidMap.Count == 0)
+        if (allGuids.Count == 0)
         {
             return result;
         }
@@ -626,24 +637,39 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             await using var conn = new SqlConnection(builder.ConnectionString);
             await conn.OpenAsync(ct);
 
-            var paramNames = guidMap.Keys.Select((_, i) => $"@p{i}").ToList();
+            var paramNames = allGuids.Select((_, i) => $"@p{i}").ToList();
             var sql = $"SELECT ID, Name FROM dbo.Items WHERE ID IN ({string.Join(", ", paramNames)});";
             await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 10 };
 
             var idx = 0;
-            foreach (var g in guidMap.Keys)
+            foreach (var g in allGuids)
             {
                 cmd.Parameters.AddWithValue($"@p{idx++}", g);
             }
 
+            var idToName = new Dictionary<Guid, string>();
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
                 var id = reader.GetGuid(0);
                 var name = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
-                if (!string.IsNullOrWhiteSpace(name) && guidMap.TryGetValue(id, out var origKey))
+                if (!string.IsNullOrWhiteSpace(name))
                 {
-                    result[origKey] = name;
+                    idToName[id] = name;
+                }
+            }
+
+            foreach (var kv in keyParts)
+            {
+                var resolved = kv.Value
+                    .Where(idToName.ContainsKey)
+                    .Select(id => idToName[id])
+                    .Distinct()
+                    .ToList();
+
+                if (resolved.Count > 0)
+                {
+                    result[kv.Key] = string.Join(" / ", resolved);
                 }
             }
         }
