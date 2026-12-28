@@ -70,33 +70,20 @@ public class SitecoreContentProvider : ISitecoreContentProvider
         await conn.OpenAsync(ct);
 
         const string sql = """
-            WITH ContentTree AS (
-                SELECT ID, Name, TemplateID, Updated,
-                       CAST('/sitecore/' + Name AS nvarchar(1000)) AS FullPath,
-                       0 AS Depth
-                FROM dbo.Items
-                WHERE ID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
-                UNION ALL
-                SELECT c.ID, c.Name, c.TemplateID, c.Updated,
-                       CAST(p.FullPath + '/' + c.Name AS nvarchar(1000)) AS FullPath,
-                       p.Depth + 1 AS Depth
-                FROM dbo.Items c
-                INNER JOIN ContentTree p ON c.ParentID = p.ID
-                WHERE p.Depth < 6
-                  AND c.Name NOT LIKE '__%'
-            )
             SELECT TOP (50)
-                   ct.ID,
-                   ct.Name,
-                   ct.FullPath,
-                   ISNULL(t.Name, CAST(ct.TemplateID AS nvarchar(36))) AS TemplateName,
-                   ct.Updated
-            FROM ContentTree ct
-            LEFT JOIN dbo.Items t ON ct.TemplateID = t.ID
-            WHERE ct.Depth >= 2
-              AND ct.Name <> '*'
+                   i.ID,
+                   i.Name,
+                   '/sitecore/content/' + i.Name AS FullPath,
+                   ISNULL(t.Name, CAST(i.TemplateID AS nvarchar(36))) AS TemplateName,
+                   i.Updated
+            FROM dbo.Descendants d
+            INNER JOIN dbo.Items i ON d.Descendant = i.ID
+            LEFT JOIN dbo.Items t ON i.TemplateID = t.ID
+            WHERE d.Ancestor = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
+              AND i.Name NOT LIKE '__%'
+              AND i.Name <> '*'
               AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section')
-            ORDER BY ct.Updated DESC;
+            ORDER BY i.Updated DESC;
             """;
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
