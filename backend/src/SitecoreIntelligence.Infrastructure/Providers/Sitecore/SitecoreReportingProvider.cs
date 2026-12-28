@@ -175,6 +175,8 @@ public class SitecoreReportingProvider : IAnalyticsProvider
                 WHERE p.[Date] >= @StartDate AND p.[Date] <= @EndDate
                   AND LOWER(dk.DimensionKey) NOT LIKE '/sitecore/%'
                   AND LOWER(dk.DimensionKey) NOT LIKE '/api/sitecore/%'
+                  AND LOWER(dk.DimensionKey) NOT LIKE '/fieldtracking/%'
+                  AND LOWER(dk.DimensionKey) NOT LIKE '/formbuilder%'
                 GROUP BY dk.DimensionKey
                 ORDER BY Visits DESC;
                 """;

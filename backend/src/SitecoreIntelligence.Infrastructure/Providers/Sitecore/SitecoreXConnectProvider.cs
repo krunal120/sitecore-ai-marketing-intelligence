@@ -242,6 +242,9 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
             || path.StartsWith("/api/sitecore/")
             || path.StartsWith("/sitecore/api/")
             || path.StartsWith("/layouts/")
-            || path.StartsWith("/sitecore modules/");
+            || path.StartsWith("/sitecore modules/")
+            || path.StartsWith("/fieldtracking/")
+            || path.StartsWith("/formbuilder")
+            || path.Contains("fxb.formitemid=");
     }
 }
