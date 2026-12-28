@@ -128,35 +128,42 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
             using var client = CreateClient(_configuration);
             var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
             var endIso = query.EndDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            var url = $"{baseUrl}/odata/Interactions?$top=2000&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=Id&$expand=Contact($select=Id)";
-
-            using var resp = await client.GetAsync(url, ct);
-            if (!resp.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("xConnect OData Contact query returned {StatusCode}", resp.StatusCode);
-                return null;
-            }
-
-            using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            if (!doc.RootElement.TryGetProperty("value", out var interactions))
-            {
-                return null;
-            }
+            var nextUrl = $"{baseUrl}/odata/Interactions?$top=200&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=Id&$expand=Contact($select=Id)";
 
             var distinctContacts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var interaction in interactions.EnumerateArray())
+
+            for (var page = 0; page < 10 && !string.IsNullOrWhiteSpace(nextUrl); page++)
             {
-                if (interaction.TryGetProperty("Contact", out var contactEl) &&
-                    contactEl.ValueKind == JsonValueKind.Object &&
-                    contactEl.TryGetProperty("Id", out var idEl) &&
-                    idEl.ValueKind == JsonValueKind.String)
+                using var resp = await client.GetAsync(nextUrl, ct);
+                if (!resp.IsSuccessStatusCode)
                 {
-                    var id = idEl.GetString();
-                    if (!string.IsNullOrWhiteSpace(id))
+                    var errBody = await resp.Content.ReadAsStringAsync(ct);
+                    _logger.LogWarning("xConnect OData Contact query returned {StatusCode}: {Body}", resp.StatusCode, errBody);
+                    return page == 0 ? null : distinctContacts.Count;
+                }
+
+                using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+                if (doc.RootElement.TryGetProperty("value", out var interactions))
+                {
+                    foreach (var interaction in interactions.EnumerateArray())
                     {
-                        distinctContacts.Add(id);
+                        if (interaction.TryGetProperty("Contact", out var contactEl) &&
+                            contactEl.ValueKind == JsonValueKind.Object &&
+                            contactEl.TryGetProperty("Id", out var idEl) &&
+                            idEl.ValueKind == JsonValueKind.String)
+                        {
+                            var id = idEl.GetString();
+                            if (!string.IsNullOrWhiteSpace(id))
+                            {
+                                distinctContacts.Add(id);
+                            }
+                        }
                     }
                 }
+
+                nextUrl = doc.RootElement.TryGetProperty("@odata.nextLink", out var nextEl) && nextEl.ValueKind == JsonValueKind.String
+                    ? new Uri(new Uri(baseUrl), nextEl.GetString()!).ToString()
+                    : null;
             }
 
             return distinctContacts.Count;
