@@ -159,6 +159,7 @@ public class AnalyticsDataSourceHealthService : IAnalyticsDataSourceHealth
         try
         {
             using var client = SitecoreXConnectProvider.CreateClient(_configuration);
+            client.DefaultRequestHeaders.Accept.Clear();
             using var resp = await client.GetAsync($"{xConnectUrl.TrimEnd('/')}/odata/$metadata", ct);
             sw.Stop();
 

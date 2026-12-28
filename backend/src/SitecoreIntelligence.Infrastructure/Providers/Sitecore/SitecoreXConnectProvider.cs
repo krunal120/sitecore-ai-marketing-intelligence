@@ -41,7 +41,7 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
             using var client = CreateClient(_configuration);
             var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
             var endIso = query.EndDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            var url = $"{baseUrl}/odata/Interactions?$top=150&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=InteractionId,EngagementValue,Events";
+            var url = $"{baseUrl}/odata/Interactions?$top=150&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=Id,EngagementValue,Events";
 
             using var resp = await client.GetAsync(url, ct);
             if (!resp.IsSuccessStatusCode)
@@ -128,12 +128,12 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
             using var client = CreateClient(_configuration);
             var startIso = query.StartDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
             var endIso = query.EndDateUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
-            var url = $"{baseUrl}/odata/Interactions?$top=2000&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=ContactId";
+            var url = $"{baseUrl}/odata/Interactions?$top=2000&$filter=StartDateTime ge {startIso} and StartDateTime le {endIso}&$select=Id&$expand=Contact($select=Id)";
 
             using var resp = await client.GetAsync(url, ct);
             if (!resp.IsSuccessStatusCode)
             {
-                _logger.LogWarning("xConnect OData ContactId query returned {StatusCode}", resp.StatusCode);
+                _logger.LogWarning("xConnect OData Contact query returned {StatusCode}", resp.StatusCode);
                 return null;
             }
 
@@ -146,9 +146,12 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
             var distinctContacts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var interaction in interactions.EnumerateArray())
             {
-                if (interaction.TryGetProperty("ContactId", out var cEl) && cEl.ValueKind == JsonValueKind.String)
+                if (interaction.TryGetProperty("Contact", out var contactEl) &&
+                    contactEl.ValueKind == JsonValueKind.Object &&
+                    contactEl.TryGetProperty("Id", out var idEl) &&
+                    idEl.ValueKind == JsonValueKind.String)
                 {
-                    var id = cEl.GetString();
+                    var id = idEl.GetString();
                     if (!string.IsNullOrWhiteSpace(id))
                     {
                         distinctContacts.Add(id);
