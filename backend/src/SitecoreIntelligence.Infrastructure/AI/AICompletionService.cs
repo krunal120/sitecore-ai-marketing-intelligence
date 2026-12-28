@@ -113,10 +113,12 @@ public class AICompletionService : IAICompletionService
         bool expectJson,
         CancellationToken ct)
     {
-        var model = _configuration["Gemini:Model"] ?? "gemini-3.8-flash";
-        var client = _httpClientFactory.CreateClient("Gemini");
-        var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+        var primaryModel = _configuration["Gemini:Model"] ?? "gemini-3.8-flash";
+        var modelsToTry = primaryModel.Equals("gemini-2.5-flash", StringComparison.OrdinalIgnoreCase)
+            ? new[] { primaryModel }
+            : new[] { primaryModel, "gemini-2.5-flash" };
 
+        var client = _httpClientFactory.CreateClient("Gemini");
         var generationConfig = expectJson
             ? new Dictionary<string, object> { ["temperature"] = 0.2, ["responseMimeType"] = "application/json" }
             : new Dictionary<string, object> { ["temperature"] = 0.3 };
@@ -128,14 +130,45 @@ public class AICompletionService : IAICompletionService
             generationConfig
         };
 
-        using var resp = await client.PostAsJsonAsync(endpoint, body, ct);
-        resp.EnsureSuccessStatusCode();
-        using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-        return doc.RootElement
-            .GetProperty("candidates")[0]
-            .GetProperty("content")
-            .GetProperty("parts")[0]
-            .GetProperty("text")
-            .GetString();
+        HttpResponseMessage? lastResp = null;
+        foreach (var model in modelsToTry)
+        {
+            var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                lastResp?.Dispose();
+                lastResp = await client.PostAsJsonAsync(endpoint, body, ct);
+                if (lastResp.IsSuccessStatusCode)
+                {
+                    using var doc = await JsonDocument.ParseAsync(await lastResp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+                    lastResp.Dispose();
+                    return doc.RootElement
+                        .GetProperty("candidates")[0]
+                        .GetProperty("content")
+                        .GetProperty("parts")[0]
+                        .GetProperty("text")
+                        .GetString();
+                }
+
+                var status = (int)lastResp.StatusCode;
+                if (status != 503 && status != 429 && status != 404)
+                {
+                    lastResp.EnsureSuccessStatusCode();
+                }
+
+                _logger.LogWarning("Gemini model {Model} returned HTTP {Status}; retrying/falling back.", model, status);
+                if (attempt == 0 && status is 503 or 429)
+                {
+                    await Task.Delay(1200, ct);
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }
+
+        lastResp?.EnsureSuccessStatusCode();
+        return null;
     }
 }
