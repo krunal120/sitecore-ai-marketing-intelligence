@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SitecoreIntelligence.Api/SitecoreIntelligence.Api.csproj" />
+    <Project Path="src/SitecoreIntelligence.Application/SitecoreIntelligence.Application.csproj" />
+    <Project Path="src/SitecoreIntelligence.Domain/SitecoreIntelligence.Domain.csproj" />
+    <Project Path="src/SitecoreIntelligence.Infrastructure/SitecoreIntelligence.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SitecoreIntelligence.Tests/SitecoreIntelligence.Tests.csproj" />
+  </Folder>
+</Solution>
