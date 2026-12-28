@@ -173,6 +173,8 @@ public class SitecoreReportingProvider : IAnalyticsProvider
                 FROM dbo.Fact_PageByUrlMetrics p
                 INNER JOIN dbo.DimensionKeys dk ON p.DimensionKeyId = dk.DimensionKeyId
                 WHERE p.[Date] >= @StartDate AND p.[Date] <= @EndDate
+                  AND LOWER(dk.DimensionKey) NOT LIKE '/sitecore/%'
+                  AND LOWER(dk.DimensionKey) NOT LIKE '/api/sitecore/%'
                 GROUP BY dk.DimensionKey
                 ORDER BY Visits DESC;
                 """;

@@ -70,7 +70,7 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
                     if (odataType.Contains("PageViewEvent", StringComparison.OrdinalIgnoreCase))
                     {
                         var pageUrl = ev.TryGetProperty("Url", out var uEl) ? uEl.GetString() : null;
-                        if (!string.IsNullOrWhiteSpace(pageUrl))
+                        if (!string.IsNullOrWhiteSpace(pageUrl) && !IsInternalSitecoreUrl(pageUrl))
                         {
                             pages.Add(pageUrl);
                         }
@@ -233,5 +233,15 @@ public class SitecoreXConnectProvider : ISitecoreXConnectProvider
             }
         }
         return null;
+    }
+
+    private static bool IsInternalSitecoreUrl(string url)
+    {
+        var path = url.Trim().ToLowerInvariant();
+        return path.StartsWith("/sitecore/")
+            || path.StartsWith("/api/sitecore/")
+            || path.StartsWith("/sitecore/api/")
+            || path.StartsWith("/layouts/")
+            || path.StartsWith("/sitecore modules/");
     }
 }
