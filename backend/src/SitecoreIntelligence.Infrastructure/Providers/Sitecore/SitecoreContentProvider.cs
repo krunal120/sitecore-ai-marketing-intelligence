@@ -70,26 +70,54 @@ public class SitecoreContentProvider : ISitecoreContentProvider
         await conn.OpenAsync(ct);
 
         const string sql = """
+            WITH Pages AS (
+                -- Level 1: children of /sitecore/content (e.g. AACN Web, Home)
+                SELECT i.ID, i.Name, i.TemplateID, i.Updated,
+                       CAST('/sitecore/content/' + i.Name AS nvarchar(1000)) AS FullPath
+                FROM dbo.Items i
+                WHERE i.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
+                  AND i.Name NOT LIKE '__%'
+                UNION ALL
+                -- Level 2: site pages under Level 1 (e.g. /sitecore/content/AACN Web/Home, /Blogs)
+                SELECT c.ID, c.Name, c.TemplateID, c.Updated,
+                       CAST(p.FullPath + '/' + c.Name AS nvarchar(1000)) AS FullPath
+                FROM dbo.Items c
+                INNER JOIN (
+                    SELECT ID, CAST('/sitecore/content/' + Name AS nvarchar(1000)) AS FullPath
+                    FROM dbo.Items
+                    WHERE ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND Name NOT LIKE '__%'
+                ) p ON c.ParentID = p.ID
+                WHERE c.Name NOT LIKE '__%'
+                UNION ALL
+                -- Level 3: sub-pages under Level 2
+                SELECT g.ID, g.Name, g.TemplateID, g.Updated,
+                       CAST(p2.FullPath + '/' + g.Name AS nvarchar(1000)) AS FullPath
+                FROM dbo.Items g
+                INNER JOIN (
+                    SELECT c.ID, CAST('/sitecore/content/' + s.Name + '/' + c.Name AS nvarchar(1000)) AS FullPath
+                    FROM dbo.Items c
+                    INNER JOIN dbo.Items s ON c.ParentID = s.ID
+                    WHERE s.ParentID = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450' AND c.Name NOT LIKE '__%'
+                ) p2 ON g.ParentID = p2.ID
+                WHERE g.Name NOT LIKE '__%'
+            )
             SELECT TOP (50)
-                   i.ID,
-                   i.Name,
-                   '/sitecore/content/' + i.Name AS FullPath,
-                   ISNULL(t.Name, CAST(i.TemplateID AS nvarchar(36))) AS TemplateName,
-                   i.Updated,
+                   pg.ID,
+                   pg.Name,
+                   pg.FullPath,
+                   ISNULL(t.Name, CAST(pg.TemplateID AS nvarchar(36))) AS TemplateName,
+                   pg.Updated,
                    CAST(0 AS bit) AS HasSeoMetadata
-            FROM dbo.Descendants d
-            INNER JOIN dbo.Items i ON d.Descendant = i.ID
-            LEFT JOIN dbo.Items t ON i.TemplateID = t.ID
-            WHERE d.Ancestor = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
-              AND i.Name NOT LIKE '__%'
-              AND i.Name <> '*'
-              AND LEN(i.Name) > 1
-              AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section', 'Dictionary folder', 'Dictionary entry')
+            FROM Pages pg
+            LEFT JOIN dbo.Items t ON pg.TemplateID = t.ID
+            WHERE pg.Name <> '*'
+              AND LEN(pg.Name) > 1
+              AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section', 'Dictionary folder', 'Dictionary entry', 'Media folder')
               AND ISNULL(t.Name, '') NOT LIKE '%Answer%'
               AND ISNULL(t.Name, '') NOT LIKE '%Question%'
               AND ISNULL(t.Name, '') NOT LIKE '%Datasource%'
               AND ISNULL(t.Name, '') NOT LIKE '%Settings%'
-            ORDER BY i.Updated DESC;
+            ORDER BY pg.Updated DESC;
             """;
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
