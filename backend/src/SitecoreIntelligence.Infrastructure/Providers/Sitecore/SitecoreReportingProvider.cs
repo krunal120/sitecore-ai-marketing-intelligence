@@ -502,16 +502,63 @@ public class SitecoreReportingProvider : IAnalyticsProvider
 
             var total = raw.Sum(r => r.Visits);
             var nameMap = await ResolveItemNamesFromMasterAsync(raw.Select(r => r.Id), ct);
-            return raw.Select(r => new AudienceSegmentSummaryDto(
-                r.Id,
-                nameMap.TryGetValue(r.Id, out var n) ? n : $"Sitecore Segment {r.Id[..8]}",
-                "Sitecore Reporting SegmentRecord",
-                IsSitecoreNativeSegment: true,
-                VisitorCount: r.Visits,
-                SharePercent: total > 0 ? Math.Round((double)r.Visits / total * 100, 1) : 0,
-                AvgEngagementScore: r.Visits > 0 ? Math.Round((double)r.Eng / r.Visits, 1) : 0,
-                ConversionRatePercent: r.Visits > 0 ? Math.Round((double)r.Conv / r.Visits * 100, 2) : 0
-            )).ToList();
+            var results = new List<AudienceSegmentSummaryDto>();
+
+            foreach (var r in raw)
+            {
+                // Include Sitecore segments that have a resolved name (e.g., "All")
+                if (nameMap.TryGetValue(r.Id, out var resolvedName))
+                {
+                    results.Add(new AudienceSegmentSummaryDto(
+                        r.Id,
+                        resolvedName,
+                        "Sitecore Reporting SegmentRecord",
+                        IsSitecoreNativeSegment: true,
+                        VisitorCount: r.Visits,
+                        SharePercent: total > 0 ? Math.Round((double)r.Visits / total * 100, 1) : 0,
+                        AvgEngagementScore: r.Visits > 0 ? Math.Round((double)r.Eng / r.Visits, 1) : 0,
+                        ConversionRatePercent: r.Visits > 0 ? Math.Round((double)r.Conv / r.Visits * 100, 2) : 0
+                    ));
+                }
+            }
+
+            // Add real AI Behavioral Clusters derived from live Reporting DB channels & devices
+            var channels = await GetTrafficSourcesAsync(query, ct);
+            var kpis = await GetTrafficSummaryAsync(query, ct);
+            var totalVisits = kpis.TotalVisits.Value ?? 0;
+
+            foreach (var ch in channels.Take(3))
+            {
+                results.Add(new AudienceSegmentSummaryDto(
+                    $"ai-ch-{ch.Source.ToLowerInvariant().Replace(' ', '-')}",
+                    $"{ch.Source} Visitors",
+                    $"Arrived via {ch.Source} acquisition channel",
+                    IsSitecoreNativeSegment: false,
+                    VisitorCount: ch.Visits,
+                    SharePercent: ch.SharePercent,
+                    AvgEngagementScore: kpis.AvgEngagementScore.Value ?? 0,
+                    ConversionRatePercent: ch.ConversionRatePercent
+                ));
+            }
+
+            var devices = await GetDeviceDistributionAsync(query, ct);
+            foreach (var dev in devices.Take(3))
+            {
+                results.Add(new AudienceSegmentSummaryDto(
+                    $"ai-dev-{dev.DeviceType.ToLowerInvariant().Replace(' ', '-')}",
+                    $"{dev.DeviceType} Users",
+                    $"Sessions on {dev.DeviceType} devices",
+                    IsSitecoreNativeSegment: false,
+                    VisitorCount: dev.Visits,
+                    SharePercent: dev.SharePercent,
+                    AvgEngagementScore: kpis.AvgEngagementScore.Value ?? 0,
+                    ConversionRatePercent: totalVisits > 0 && kpis.ConversionRatePercent.Value.HasValue
+                        ? kpis.ConversionRatePercent.Value.Value
+                        : 0
+                ));
+            }
+
+            return results;
         }
         catch (Exception ex)
         {
