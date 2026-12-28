@@ -42,6 +42,9 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
         var insights = new List<MarketingInsightDto>();
         var now = DateTime.UtcNow;
 
+        var totalVisits = kpis.TotalVisits.Value ?? 0;
+        var minSignificantVisits = Math.Max(5, (long)(totalVisits * 0.03));
+
         if (kpis.VisitsChangePercent.HasValue && kpis.ConversionRateChangePercent.HasValue &&
             kpis.VisitsChangePercent.Value > 5 && kpis.ConversionRateChangePercent.Value < 0)
         {
@@ -60,8 +63,25 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
                 now
             ));
         }
+        else if (kpis.VisitsChangePercent.HasValue && kpis.VisitsChangePercent.Value < -10)
+        {
+            insights.Add(new MarketingInsightDto(
+                Guid.NewGuid(),
+                "Website traffic declined compared to the previous period",
+                $"Total visits decreased by {Math.Abs(kpis.VisitsChangePercent.Value):F1}% ({totalVisits:N0} visits in {label}).",
+                $"Visits: {totalVisits:N0} ({kpis.VisitsChangePercent.Value:F1}%), Page Views: {kpis.PageViews.Value:N0}, Conversions: {kpis.GoalConversions.Value:N0}",
+                label,
+                "Previous period",
+                "Lower acquisition volume reduces top-of-funnel goal completions.",
+                "Review recent campaign activity, email sends, and top entry pages to recover visit volume.",
+                InsightPriority.High,
+                0.86,
+                _analyticsProvider.IsMockData,
+                now
+            ));
+        }
 
-        var lowEngPage = pages.Where(p => p.Visits >= 1000 && p.EngagementScore < 45).OrderByDescending(p => p.Visits).FirstOrDefault();
+        var lowEngPage = pages.Where(p => p.Visits >= minSignificantVisits && p.EngagementScore < 45).OrderByDescending(p => p.Visits).FirstOrDefault();
         if (lowEngPage is not null)
         {
             insights.Add(new MarketingInsightDto(
@@ -80,27 +100,31 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
             ));
         }
 
-        var organic = sources.FirstOrDefault(s => s.Source.Contains("Organic", StringComparison.OrdinalIgnoreCase));
-        var referral = sources.FirstOrDefault(s => s.Source.Contains("Referral", StringComparison.OrdinalIgnoreCase));
-        if (organic is not null && referral is not null && organic.ConversionRatePercent > referral.ConversionRatePercent)
+        var activeSources = sources.Where(s => s.Visits >= minSignificantVisits).ToList();
+        if (activeSources.Count >= 2)
         {
-            insights.Add(new MarketingInsightDto(
-                Guid.NewGuid(),
-                "Organic Search converts significantly better than Referral traffic",
-                $"Organic Search converts at {organic.ConversionRatePercent:F2}% compared to Referral traffic at {referral.ConversionRatePercent:F2}%.",
-                $"Organic: {organic.Visits:N0} visits ({organic.GoalConversions:N0} conversions) vs Referral: {referral.Visits:N0} visits ({referral.GoalConversions:N0} conversions)",
-                label,
-                "Channel Benchmark",
-                "Focusing SEO and organic content investments yields higher-intent leads.",
-                "Expand high-intent organic landing pages and review low-converting referral partners.",
-                InsightPriority.Medium,
-                0.85,
-                _analyticsProvider.IsMockData,
-                now
-            ));
+            var topChannel = activeSources.OrderByDescending(s => s.ConversionRatePercent).First();
+            var bottomChannel = activeSources.OrderBy(s => s.ConversionRatePercent).First();
+            if (topChannel.Source != bottomChannel.Source && topChannel.ConversionRatePercent > bottomChannel.ConversionRatePercent)
+            {
+                insights.Add(new MarketingInsightDto(
+                    Guid.NewGuid(),
+                    $"{topChannel.Source} converts significantly better than {bottomChannel.Source}",
+                    $"{topChannel.Source} converts at {topChannel.ConversionRatePercent:F2}% compared to {bottomChannel.Source} at {bottomChannel.ConversionRatePercent:F2}%.",
+                    $"{topChannel.Source}: {topChannel.Visits:N0} visits ({topChannel.GoalConversions:N0} conversions) vs {bottomChannel.Source}: {bottomChannel.Visits:N0} visits ({bottomChannel.GoalConversions:N0} conversions)",
+                    label,
+                    "Channel Benchmark",
+                    "Focusing effort on higher-converting acquisition channels yields more goal completions per visit.",
+                    $"Scale {topChannel.Source} campaigns and optimize landing experiences for {bottomChannel.Source} visitors.",
+                    InsightPriority.Medium,
+                    0.85,
+                    _analyticsProvider.IsMockData,
+                    now
+                ));
+            }
         }
 
-        var weakCampaign = campaigns.Where(c => c.Visits >= 1000).OrderBy(c => c.ConversionRatePercent).FirstOrDefault();
+        var weakCampaign = campaigns.Where(c => c.Visits >= minSignificantVisits).OrderBy(c => c.ConversionRatePercent).FirstOrDefault();
         if (weakCampaign is not null)
         {
             insights.Add(new MarketingInsightDto(
