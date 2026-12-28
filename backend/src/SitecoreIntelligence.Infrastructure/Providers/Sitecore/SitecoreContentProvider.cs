@@ -36,8 +36,9 @@ public class SitecoreContentProvider : ISitecoreContentProvider
         try
         {
             var masterItems = await ReadItemsAsync(masterCs, ct);
-            var webUpdatedMap = !string.IsNullOrWhiteSpace(webCs)
-                ? await ReadItemUpdatedMapAsync(webCs, ct)
+            var itemIds = masterItems.Select(m => m.Id).ToList();
+            var webUpdatedMap = (!string.IsNullOrWhiteSpace(webCs) && itemIds.Count > 0)
+                ? await ReadItemUpdatedMapAsync(webCs, itemIds, ct)
                 : new Dictionary<Guid, DateTime>();
 
             return masterItems.Select(m =>
@@ -108,6 +109,7 @@ public class SitecoreContentProvider : ISitecoreContentProvider
             FROM Pages pg
             LEFT JOIN dbo.Items t ON pg.TemplateID = t.ID
             WHERE pg.Name <> '*'
+              AND pg.Name <> 'Data'
               AND LEN(pg.Name) > 1
               AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section', 'Dictionary folder', 'Dictionary entry', 'Media folder')
               AND ISNULL(t.Name, '') NOT LIKE '%Answer%'
@@ -136,11 +138,13 @@ public class SitecoreContentProvider : ISitecoreContentProvider
         if (list.Count > 0)
         {
             var idParams = list.Select((_, idx) => $"@id{idx}").ToList();
+            var idInClause = string.Join(", ", idParams);
+
             var seoSql = $"""
                 SELECT DISTINCT vf.ItemId
                 FROM dbo.VersionedFields vf
                 INNER JOIN dbo.Items fi ON vf.FieldId = fi.ID
-                WHERE vf.ItemId IN ({string.Join(", ", idParams)})
+                WHERE vf.ItemId IN ({idInClause})
                   AND vf.Value <> ''
                   AND (fi.Name LIKE '%Meta%' OR fi.Name LIKE '%Seo%' OR fi.Name LIKE '%Browser Title%');
                 """;
@@ -155,32 +159,94 @@ public class SitecoreContentProvider : ISitecoreContentProvider
             {
                 seoSet.Add(seoReader.GetGuid(0));
             }
+            await seoReader.CloseAsync();
+
+            var maxUpdatedMap = await QueryLatestFieldUpdatedAsync(conn, list.Select(x => x.Id).ToList(), ct);
+
             for (var idx = 0; idx < list.Count; idx++)
             {
-                if (seoSet.Contains(list[idx].Id))
-                {
-                    var item = list[idx];
-                    list[idx] = (item.Id, item.Name, item.FullPath, item.TemplateName, item.Updated, true);
-                }
+                var item = list[idx];
+                var latest = maxUpdatedMap.TryGetValue(item.Id, out var fieldMax) && fieldMax > item.Updated
+                    ? fieldMax
+                    : item.Updated;
+                var hasSeo = seoSet.Contains(item.Id);
+                list[idx] = (item.Id, item.Name, item.FullPath, item.TemplateName, latest, hasSeo);
             }
         }
 
         return list;
     }
 
-    private static async Task<Dictionary<Guid, DateTime>> ReadItemUpdatedMapAsync(string cs, CancellationToken ct)
+    private static async Task<Dictionary<Guid, DateTime>> ReadItemUpdatedMapAsync(
+        string cs,
+        IReadOnlyList<Guid> itemIds,
+        CancellationToken ct)
     {
         var builder = new SqlConnectionStringBuilder(cs) { ApplicationIntent = ApplicationIntent.ReadOnly };
         await using var conn = new SqlConnection(builder.ConnectionString);
         await conn.OpenAsync(ct);
 
-        const string sql = "SELECT ID, Updated FROM dbo.Items;";
-        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
+        var idParams = itemIds.Select((_, i) => $"@id{i}").ToList();
+        var sql = $"SELECT ID, Updated FROM dbo.Items WHERE ID IN ({string.Join(", ", idParams)});";
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 10 };
+        for (var i = 0; i < itemIds.Count; i++)
+        {
+            cmd.Parameters.AddWithValue($"@id{i}", itemIds[i]);
+        }
+
         var map = new Dictionary<Guid, DateTime>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             map[reader.GetGuid(0)] = reader.GetDateTime(1);
+        }
+        await reader.CloseAsync();
+
+        var fieldMaxMap = await QueryLatestFieldUpdatedAsync(conn, itemIds, ct);
+        foreach (var kv in fieldMaxMap)
+        {
+            if (!map.TryGetValue(kv.Key, out var existing) || kv.Value > existing)
+            {
+                map[kv.Key] = kv.Value;
+            }
+        }
+
+        return map;
+    }
+
+    private static async Task<Dictionary<Guid, DateTime>> QueryLatestFieldUpdatedAsync(
+        SqlConnection conn,
+        IReadOnlyList<Guid> itemIds,
+        CancellationToken ct)
+    {
+        var idParams = itemIds.Select((_, i) => $"@f{i}").ToList();
+        var inClause = string.Join(", ", idParams);
+        var sql = $"""
+            SELECT ItemId, MAX(Updated) AS MaxUpdated
+            FROM (
+                SELECT ItemId, Updated FROM dbo.VersionedFields WHERE ItemId IN ({inClause})
+                UNION ALL
+                SELECT ItemId, Updated FROM dbo.SharedFields WHERE ItemId IN ({inClause})
+                UNION ALL
+                SELECT ItemId, Updated FROM dbo.UnversionedFields WHERE ItemId IN ({inClause})
+            ) f
+            GROUP BY ItemId;
+            """;
+
+        await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 10 };
+        for (var i = 0; i < itemIds.Count; i++)
+        {
+            cmd.Parameters.AddWithValue($"@f{i}", itemIds[i]);
+        }
+
+        var map = new Dictionary<Guid, DateTime>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (!reader.IsDBNull(1))
+            {
+                map[reader.GetGuid(0)] = reader.GetDateTime(1);
+            }
         }
         return map;
     }
