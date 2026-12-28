@@ -114,10 +114,6 @@ public class AICompletionService : IAICompletionService
         CancellationToken ct)
     {
         var primaryModel = _configuration["Gemini:Model"] ?? "gemini-3.8-flash";
-        var modelsToTry = primaryModel.Equals("gemini-2.5-flash", StringComparison.OrdinalIgnoreCase)
-            ? new[] { primaryModel }
-            : new[] { primaryModel, "gemini-2.5-flash" };
-
         var client = _httpClientFactory.CreateClient("Gemini");
         var generationConfig = expectJson
             ? new Dictionary<string, object> { ["temperature"] = 0.2, ["responseMimeType"] = "application/json" }
@@ -130,10 +126,15 @@ public class AICompletionService : IAICompletionService
             generationConfig
         };
 
+        var modelsToTry = new List<string> { primaryModel };
+        var triedDiscovered = false;
         HttpResponseMessage? lastResp = null;
-        foreach (var model in modelsToTry)
+
+        for (var m = 0; m < modelsToTry.Count; m++)
         {
+            var model = modelsToTry[m];
             var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 lastResp?.Dispose();
@@ -166,9 +167,56 @@ public class AICompletionService : IAICompletionService
                     break;
                 }
             }
+
+            if (!triedDiscovered)
+            {
+                triedDiscovered = true;
+                var discovered = await DiscoverGeminiModelsAsync(client, apiKey, ct);
+                foreach (var d in discovered)
+                {
+                    if (!modelsToTry.Contains(d, StringComparer.OrdinalIgnoreCase))
+                    {
+                        modelsToTry.Add(d);
+                    }
+                }
+            }
         }
 
         lastResp?.EnsureSuccessStatusCode();
         return null;
+    }
+
+    private async Task<List<string>> DiscoverGeminiModelsAsync(HttpClient client, string apiKey, CancellationToken ct)
+    {
+        var result = new List<string>();
+        try
+        {
+            using var resp = await client.GetAsync($"https://generativelanguage.googleapis.com/v1beta/models?key={Uri.EscapeDataString(apiKey)}", ct);
+            if (!resp.IsSuccessStatusCode) return result;
+
+            using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+            if (!doc.RootElement.TryGetProperty("models", out var models)) return result;
+
+            foreach (var m in models.EnumerateArray())
+            {
+                var name = m.TryGetProperty("name", out var nEl) ? nEl.GetString() : null;
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                var shortName = name.StartsWith("models/", StringComparison.OrdinalIgnoreCase) ? name["models/".Length..] : name;
+
+                var supportsGenerate = m.TryGetProperty("supportedGenerationMethods", out var methods) &&
+                    methods.EnumerateArray().Any(x => string.Equals(x.GetString(), "generateContent", StringComparison.OrdinalIgnoreCase));
+
+                if (supportsGenerate && shortName.Contains("flash", StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(shortName);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to list Gemini models.");
+        }
+
+        return result.Take(4).ToList();
     }
 }
