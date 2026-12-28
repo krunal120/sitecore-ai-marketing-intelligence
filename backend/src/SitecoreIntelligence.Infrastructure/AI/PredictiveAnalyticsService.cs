@@ -131,34 +131,97 @@ public class PredictiveAnalyticsService : IPredictiveAnalyticsService
 
     private PredictiveForecastDto BuildBaselineForecast(IReadOnlyList<TrafficTrendPointDto> trends, int horizonDays)
     {
-        var avgVisits = trends.Average(t => t.Visits);
-        var avgConv = trends.Average(t => t.GoalConversions);
+        var n = trends.Count;
+        var visits = trends.Select(t => (double)t.Visits).ToArray();
+        var conversions = trends.Select(t => (double)t.GoalConversions).ToArray();
+        var totalVisits = visits.Sum();
+        var convRate = totalVisits > 0 ? conversions.Sum() / totalVisits : 0;
+
+        // Fit linear trend + day-of-week seasonal factors on holdout split
+        var split = Math.Max(4, (int)(n * 0.8));
+        var (slope, intercept, dowFactors) = FitTrendAndSeasonality(visits[..split]);
+
+        double? mae = null;
+        double? r2 = null;
+        if (n - split >= 2)
+        {
+            var actuals = visits[split..];
+            var preds = Enumerable.Range(split, n - split)
+                .Select(i => Math.Max(0, (intercept + slope * i) * dowFactors[i % 7]))
+                .ToArray();
+            mae = Math.Round(actuals.Zip(preds, (a, p) => Math.Abs(a - p)).Average(), 2);
+            var meanActual = actuals.Average();
+            var ssTot = actuals.Sum(a => Math.Pow(a - meanActual, 2));
+            var ssRes = actuals.Zip(preds, (a, p) => Math.Pow(a - p, 2)).Sum();
+            r2 = ssTot > 0 ? Math.Round(1.0 - (ssRes / ssTot), 4) : 0.0;
+        }
+
+        // Refit on full series for forward forecast
+        (slope, intercept, dowFactors) = FitTrendAndSeasonality(visits);
+        var errorBand = mae ?? Math.Max(1.0, visits.Average() * 0.15);
         var lastDate = DateTime.Parse(trends[^1].Date);
         var forecast = new List<ForecastPointDto>();
 
         for (var i = 1; i <= horizonDays; i++)
         {
-            var v = (long)Math.Round(avgVisits);
-            var c = (long)Math.Round(avgConv);
+            var idx = n - 1 + i;
+            var predVisits = (long)Math.Max(0, Math.Round((intercept + slope * idx) * dowFactors[idx % 7]));
+            var predConv = (long)Math.Max(0, Math.Round(predVisits * convRate));
             forecast.Add(new ForecastPointDto(
                 lastDate.AddDays(i).ToString("yyyy-MM-dd"),
-                v,
-                c,
-                (long)Math.Round(v * 0.85),
-                (long)Math.Round(v * 1.15)
+                predVisits,
+                predConv,
+                (long)Math.Max(0, Math.Round(predVisits - errorBand)),
+                (long)Math.Round(predVisits + errorBand)
             ));
         }
 
         return new PredictiveForecastDto(
-            ModelVersion: "baseline-moving-avg-v1.0",
-            TrainingPeriod: $"{trends[0].Date} to {trends[^1].Date} ({trends.Count} points)",
+            ModelVersion: "linear-seasonality-csharp-v1.0",
+            TrainingPeriod: $"{trends[0].Date} to {trends[^1].Date} ({n} points)",
             PredictionDateUtc: DateTime.UtcNow,
-            IsReliable: false,
+            IsReliable: n >= 14,
             IsMockData: _analyticsProvider.IsMockData,
             UsedPythonEngine: false,
-            Evaluation: new ModelEvaluationDto(null, null),
+            Evaluation: new ModelEvaluationDto(mae, r2),
             Forecast: forecast,
-            Limitations: ["Python scikit-learn environment not active; displaying baseline moving-average projection."]
+            Limitations:
+            [
+                "Running native C# trend + 7-day seasonality forecaster (Python scikit-learn not installed on host).",
+                "Forecast assumes historical weekly seasonality continues without major unscheduled campaign shocks."
+            ]
         );
+    }
+
+    private static (double Slope, double Intercept, double[] DowFactors) FitTrendAndSeasonality(double[] y)
+    {
+        var n = y.Length;
+        var xMean = (n - 1) / 2.0;
+        var yMean = y.Average();
+
+        double num = 0, den = 0;
+        for (var i = 0; i < n; i++)
+        {
+            num += (i - xMean) * (y[i] - yMean);
+            den += (i - xMean) * (i - xMean);
+        }
+
+        var slope = den > 0 ? num / den : 0;
+        var intercept = yMean - slope * xMean;
+
+        var dowSums = new double[7];
+        var dowCounts = new int[7];
+        for (var i = 0; i < n; i++)
+        {
+            var baseVal = Math.Max(1.0, intercept + slope * i);
+            dowSums[i % 7] += y[i] / baseVal;
+            dowCounts[i % 7]++;
+        }
+
+        var dowFactors = Enumerable.Range(0, 7)
+            .Select(d => dowCounts[d] > 0 ? Math.Clamp(dowSums[d] / dowCounts[d], 0.4, 2.0) : 1.0)
+            .ToArray();
+
+        return (slope, intercept, dowFactors);
     }
 }
