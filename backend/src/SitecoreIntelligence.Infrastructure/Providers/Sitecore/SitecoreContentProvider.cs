@@ -51,7 +51,7 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                     TemplateName: m.TemplateName,
                     IsPublishedToWeb: isPublished,
                     HasUnpublishedChanges: hasUnpublishedChanges,
-                    HasSeoMetadata: true
+                    HasSeoMetadata: m.HasSeoMetadata
                 );
             }).ToList();
         }
@@ -62,7 +62,7 @@ public class SitecoreContentProvider : ISitecoreContentProvider
         }
     }
 
-    private static async Task<List<(Guid Id, string Name, string FullPath, string TemplateName, DateTime Updated)>> ReadItemsAsync(
+    private static async Task<List<(Guid Id, string Name, string FullPath, string TemplateName, DateTime Updated, bool HasSeoMetadata)>> ReadItemsAsync(
         string cs, CancellationToken ct)
     {
         var builder = new SqlConnectionStringBuilder(cs) { ApplicationIntent = ApplicationIntent.ReadOnly };
@@ -75,7 +75,13 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                    i.Name,
                    '/sitecore/content/' + i.Name AS FullPath,
                    ISNULL(t.Name, CAST(i.TemplateID AS nvarchar(36))) AS TemplateName,
-                   i.Updated
+                   i.Updated,
+                   CAST(CASE WHEN EXISTS (
+                       SELECT 1 FROM dbo.VersionedFields vf
+                       INNER JOIN dbo.Items fi ON vf.FieldId = fi.ID
+                       WHERE vf.ItemId = i.ID AND vf.Value <> ''
+                         AND (fi.Name LIKE '%Meta%' OR fi.Name LIKE '%Seo%' OR fi.Name LIKE '%Browser Title%')
+                   ) THEN 1 ELSE 0 END AS bit) AS HasSeoMetadata
             FROM dbo.Descendants d
             INNER JOIN dbo.Items i ON d.Descendant = i.ID
             LEFT JOIN dbo.Items t ON i.TemplateID = t.ID
@@ -83,11 +89,19 @@ public class SitecoreContentProvider : ISitecoreContentProvider
               AND i.Name NOT LIKE '__%'
               AND i.Name <> '*'
               AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section')
+              AND (
+                  EXISTS (SELECT 1 FROM dbo.SharedFields sf WHERE sf.ItemId = i.ID AND sf.FieldId = 'F1A1FE9E-A60C-4DDB-A3A0-BB5B29FE732E' AND sf.Value <> '')
+                  OR EXISTS (SELECT 1 FROM dbo.VersionedFields vf WHERE vf.ItemId = i.ID AND vf.FieldId = '04BF00DB-F5FB-41F7-8AB7-22408372A981' AND vf.Value <> '')
+                  OR t.Name LIKE '%Page%'
+                  OR t.Name LIKE '%Home%'
+                  OR t.Name LIKE '%Blog%'
+                  OR t.Name LIKE '%Article%'
+              )
             ORDER BY i.Updated DESC;
             """;
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
-        var list = new List<(Guid, string, string, string, DateTime)>();
+        var list = new List<(Guid, string, string, string, DateTime, bool)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
@@ -96,7 +110,8 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                 reader.IsDBNull(1) ? "(unnamed)" : reader.GetString(1),
                 reader.IsDBNull(2) ? "/sitecore/content" : reader.GetString(2),
                 reader.IsDBNull(3) ? "" : reader.GetString(3),
-                reader.GetDateTime(4)
+                reader.GetDateTime(4),
+                !reader.IsDBNull(5) && reader.GetBoolean(5)
             ));
         }
         return list;
