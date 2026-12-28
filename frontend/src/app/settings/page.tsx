@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Server, Plus, ShieldCheck, Plug, CheckCircle2, AlertTriangle, Star } from "lucide-react";
+import { Server, Plus, ShieldCheck, Pencil, CheckCircle2, AlertTriangle, Star, Eye, EyeOff } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import type { SitecoreInstanceSummary } from "@/lib/types";
 
@@ -44,6 +44,8 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editMeta, setEditMeta] = useState({ name: "", description: "", environment: 1, sitecoreVersion: "10.5" });
+  const [showSecrets, setShowSecrets] = useState(false);
   const [connForm, setConnForm] = useState<ConnectionFormState>(emptyConnForm);
   const [connStatus, setConnStatus] = useState<{
     hasMaster: boolean;
@@ -86,13 +88,19 @@ export default function SettingsPage() {
     }
   };
 
-  const openConfigure = async (id: string) => {
-    setSelectedId(id);
+  const openConfigure = async (inst: SitecoreInstanceSummary) => {
+    setSelectedId(inst.id);
+    setEditMeta({
+      name: inst.name,
+      description: inst.description,
+      environment: inst.environment,
+      sitecoreVersion: inst.sitecoreVersion || "10.5",
+    });
     setTestResults([]);
     setSaveMessage(null);
     setXmlPaste("");
     try {
-      const cfg = await apiClient.getInstanceConnections(id);
+      const cfg = await apiClient.getInstanceConnections(inst.id);
       setConnStatus({
         hasMaster: cfg.hasMaster,
         hasWeb: cfg.hasWeb,
@@ -102,6 +110,10 @@ export default function SettingsPage() {
       });
       setConnForm({
         ...emptyConnForm,
+        masterConnectionString: cfg.masterConnectionString || "",
+        webConnectionString: cfg.webConnectionString || "",
+        reportingConnectionString: cfg.reportingConnectionString || "",
+        referenceDataConnectionString: cfg.referenceDataConnectionString || "",
         xConnectUrl: cfg.xConnectUrl,
         xConnectCertThumbprint: cfg.xConnectCertThumbprint,
         contentRootPath: cfg.contentRootPath,
@@ -173,6 +185,13 @@ export default function SettingsPage() {
     setSavingConn(true);
     setSaveMessage(null);
     try {
+      await apiClient.updateInstance(selectedId, {
+        name: editMeta.name,
+        description: editMeta.description,
+        environment: editMeta.environment,
+        providerType: editMeta.environment === 0 ? 0 : 1,
+        sitecoreVersion: editMeta.sitecoreVersion || "10.5",
+      });
       await apiClient.updateInstanceConnections(selectedId, {
         masterConnectionString: connForm.masterConnectionString || undefined,
         webConnectionString: connForm.webConnectionString || undefined,
@@ -186,8 +205,7 @@ export default function SettingsPage() {
         excludedItemNames: connForm.excludedItemNames || undefined,
         excludedTemplatePatterns: connForm.excludedTemplatePatterns || undefined,
       });
-      setSaveMessage("Connections encrypted and saved.");
-      await openConfigure(selectedId);
+      setSaveMessage("Instance details and encrypted connections saved.");
       load();
     } finally {
       setSavingConn(false);
@@ -250,10 +268,10 @@ export default function SettingsPage() {
                   )}
                   <button
                     type="button"
-                    onClick={() => openConfigure(inst.id)}
+                    onClick={() => openConfigure(inst)}
                     className="text-xs px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 dark:bg-indigo-950 dark:text-indigo-300 font-medium inline-flex items-center gap-1.5"
                   >
-                    <Plug className="h-3.5 w-3.5" /> Configure
+                    <Pencil className="h-3.5 w-3.5" /> Edit / Configure
                   </button>
                 </div>
               </div>
@@ -322,16 +340,69 @@ export default function SettingsPage() {
 
       {selectedId && (
         <form onSubmit={handleSaveConnections} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-semibold">Configure &amp; Test Instance Connections</h2>
+              <h2 className="text-base font-semibold">Edit Instance &amp; Connections</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Leave any connection field blank to keep its existing encrypted value.
+                Update instance details, inspect or edit saved connection strings, and test live connectivity.
               </p>
             </div>
-            <button type="button" onClick={() => setSelectedId(null)} className="text-xs text-slate-500 hover:underline">
-              Close
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setShowSecrets((s) => !s)}
+                className="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              >
+                {showSecrets ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {showSecrets ? "Hide Secrets" : "Show Secrets"}
+              </button>
+              <button type="button" onClick={() => setSelectedId(null)} className="text-xs text-slate-500 hover:underline">
+                Close
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium mb-1">Instance Name</label>
+              <input
+                type="text"
+                required
+                value={editMeta.name}
+                onChange={(e) => setEditMeta({ ...editMeta, name: e.target.value })}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Description</label>
+              <input
+                type="text"
+                value={editMeta.description}
+                onChange={(e) => setEditMeta({ ...editMeta, description: e.target.value })}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Environment</label>
+              <select
+                value={editMeta.environment}
+                onChange={(e) => setEditMeta({ ...editMeta, environment: Number(e.target.value) })}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                <option value={0}>Development (Mock)</option>
+                <option value={1}>Staging (Sitecore)</option>
+                <option value={2}>Production (Sitecore)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Sitecore Version</label>
+              <input
+                type="text"
+                value={editMeta.sitecoreVersion}
+                onChange={(e) => setEditMeta({ ...editMeta, sitecoreVersion: e.target.value })}
+                className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
           </div>
 
           <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">
@@ -358,7 +429,7 @@ export default function SettingsPage() {
                 Master DB Connection String {connStatus?.hasMaster && <span className="text-emerald-600">(Configured)</span>}
               </label>
               <input
-                type="password"
+                type={showSecrets ? "text" : "password"}
                 value={connForm.masterConnectionString}
                 onChange={(e) => setConnForm({ ...connForm, masterConnectionString: e.target.value })}
                 placeholder="Server=...;Database=..._Master;..."
@@ -370,7 +441,7 @@ export default function SettingsPage() {
                 Web DB Connection String {connStatus?.hasWeb && <span className="text-emerald-600">(Configured)</span>}
               </label>
               <input
-                type="password"
+                type={showSecrets ? "text" : "password"}
                 value={connForm.webConnectionString}
                 onChange={(e) => setConnForm({ ...connForm, webConnectionString: e.target.value })}
                 placeholder="Server=...;Database=..._Web;..."
@@ -382,7 +453,7 @@ export default function SettingsPage() {
                 Reporting DB Connection String {connStatus?.hasReporting && <span className="text-emerald-600">(Configured)</span>}
               </label>
               <input
-                type="password"
+                type={showSecrets ? "text" : "password"}
                 value={connForm.reportingConnectionString}
                 onChange={(e) => setConnForm({ ...connForm, reportingConnectionString: e.target.value })}
                 placeholder="Server=...;Database=..._Reporting;..."
@@ -394,7 +465,7 @@ export default function SettingsPage() {
                 ReferenceData DB Connection String (Optional) {connStatus?.hasReferenceData && <span className="text-emerald-600">(Configured)</span>}
               </label>
               <input
-                type="password"
+                type={showSecrets ? "text" : "password"}
                 value={connForm.referenceDataConnectionString}
                 onChange={(e) => setConnForm({ ...connForm, referenceDataConnectionString: e.target.value })}
                 placeholder="Server=...;Database=..._ReferenceData;..."

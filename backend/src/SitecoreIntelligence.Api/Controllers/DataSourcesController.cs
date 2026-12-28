@@ -164,6 +164,10 @@ public class DataSourcesController : ControllerBase
             hasWeb = !string.IsNullOrWhiteSpace(webCfg?.ConnectionString),
             hasReporting = !string.IsNullOrWhiteSpace(repCfg?.ConnectionString),
             hasReferenceData = !string.IsNullOrWhiteSpace(repCfg?.ReferenceDataConnectionString),
+            masterConnectionString = masterCfg?.ConnectionString ?? string.Empty,
+            webConnectionString = webCfg?.ConnectionString ?? string.Empty,
+            reportingConnectionString = repCfg?.ConnectionString ?? string.Empty,
+            referenceDataConnectionString = repCfg?.ReferenceDataConnectionString ?? string.Empty,
             xConnectUrl = xcCfg?.EndpointUrl ?? string.Empty,
             xConnectCertThumbprint = xcCfg?.CertificateThumbprint ?? string.Empty,
             hasXConnectPfx = !string.IsNullOrWhiteSpace(xcCfg?.CertificateBase64),
@@ -171,6 +175,26 @@ public class DataSourcesController : ControllerBase
             excludedItemNames = masterCfg?.ExcludedItemNames ?? string.Empty,
             excludedTemplatePatterns = masterCfg?.ExcludedTemplatePatterns ?? string.Empty
         });
+    }
+
+    [HttpPut("instances/{id:guid}")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> UpdateInstance(
+        Guid id,
+        [FromBody] CreateSitecoreInstanceRequest request,
+        CancellationToken ct)
+    {
+        var instance = await _dbContext.SitecoreInstances.FirstOrDefaultAsync(i => i.Id == id, ct);
+        if (instance is null) return NotFound();
+
+        instance.Name = request.Name.Trim();
+        instance.Description = request.Description.Trim();
+        instance.Environment = request.Environment;
+        instance.ProviderType = request.ProviderType;
+        instance.SitecoreVersion = request.SitecoreVersion;
+
+        await _dbContext.SaveChangesAsync(ct);
+        return Ok(new { updated = true, id = instance.Id });
     }
 
     [HttpPut("instances/{id:guid}/connections")]

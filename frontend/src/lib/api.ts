@@ -140,6 +140,21 @@ export const apiClient = {
       body: JSON.stringify(payload),
     }),
 
+  updateInstance: (
+    id: string,
+    payload: {
+      name: string;
+      description: string;
+      environment: number;
+      providerType: number;
+      sitecoreVersion: string;
+    }
+  ) =>
+    request<{ updated: boolean; id: string }>(`/api/datasources/instances/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
   getInstanceConnections: (id: string) =>
     request<{
       instanceId: string;
@@ -147,6 +162,10 @@ export const apiClient = {
       hasWeb: boolean;
       hasReporting: boolean;
       hasReferenceData: boolean;
+      masterConnectionString: string;
+      webConnectionString: string;
+      reportingConnectionString: string;
+      referenceDataConnectionString: string;
       xConnectUrl: string;
       xConnectCertThumbprint: string;
       hasXConnectPfx: boolean;
