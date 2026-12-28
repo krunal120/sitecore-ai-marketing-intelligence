@@ -76,32 +76,24 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                    '/sitecore/content/' + i.Name AS FullPath,
                    ISNULL(t.Name, CAST(i.TemplateID AS nvarchar(36))) AS TemplateName,
                    i.Updated,
-                   CAST(CASE WHEN EXISTS (
-                       SELECT 1 FROM dbo.VersionedFields vf
-                       INNER JOIN dbo.Items fi ON vf.FieldId = fi.ID
-                       WHERE vf.ItemId = i.ID AND vf.Value <> ''
-                         AND (fi.Name LIKE '%Meta%' OR fi.Name LIKE '%Seo%' OR fi.Name LIKE '%Browser Title%')
-                   ) THEN 1 ELSE 0 END AS bit) AS HasSeoMetadata
+                   CAST(0 AS bit) AS HasSeoMetadata
             FROM dbo.Descendants d
             INNER JOIN dbo.Items i ON d.Descendant = i.ID
             LEFT JOIN dbo.Items t ON i.TemplateID = t.ID
             WHERE d.Ancestor = '0DE95AE4-41AB-4D01-9EB0-67441B7C2450'
               AND i.Name NOT LIKE '__%'
               AND i.Name <> '*'
-              AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section')
-              AND (
-                  EXISTS (SELECT 1 FROM dbo.SharedFields sf WHERE sf.ItemId = i.ID AND sf.FieldId = 'F1A1FE9E-A60C-4DDB-A3A0-BB5B29FE732E' AND sf.Value <> '')
-                  OR EXISTS (SELECT 1 FROM dbo.VersionedFields vf WHERE vf.ItemId = i.ID AND vf.FieldId = '04BF00DB-F5FB-41F7-8AB7-22408372A981' AND vf.Value <> '')
-                  OR t.Name LIKE '%Page%'
-                  OR t.Name LIKE '%Home%'
-                  OR t.Name LIKE '%Blog%'
-                  OR t.Name LIKE '%Article%'
-              )
+              AND LEN(i.Name) > 1
+              AND ISNULL(t.Name, '') NOT IN ('Folder', 'Node', 'Main section', 'Dictionary folder', 'Dictionary entry')
+              AND ISNULL(t.Name, '') NOT LIKE '%Answer%'
+              AND ISNULL(t.Name, '') NOT LIKE '%Question%'
+              AND ISNULL(t.Name, '') NOT LIKE '%Datasource%'
+              AND ISNULL(t.Name, '') NOT LIKE '%Settings%'
             ORDER BY i.Updated DESC;
             """;
 
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
-        var list = new List<(Guid, string, string, string, DateTime, bool)>();
+        var list = new List<(Guid Id, string Name, string FullPath, string TemplateName, DateTime Updated, bool HasSeoMetadata)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
@@ -114,6 +106,40 @@ public class SitecoreContentProvider : ISitecoreContentProvider
                 !reader.IsDBNull(5) && reader.GetBoolean(5)
             ));
         }
+        await reader.CloseAsync();
+
+        if (list.Count > 0)
+        {
+            var idParams = list.Select((_, idx) => $"@id{idx}").ToList();
+            var seoSql = $"""
+                SELECT DISTINCT vf.ItemId
+                FROM dbo.VersionedFields vf
+                INNER JOIN dbo.Items fi ON vf.FieldId = fi.ID
+                WHERE vf.ItemId IN ({string.Join(", ", idParams)})
+                  AND vf.Value <> ''
+                  AND (fi.Name LIKE '%Meta%' OR fi.Name LIKE '%Seo%' OR fi.Name LIKE '%Browser Title%');
+                """;
+            await using var seoCmd = new SqlCommand(seoSql, conn) { CommandTimeout = 10 };
+            for (var idx = 0; idx < list.Count; idx++)
+            {
+                seoCmd.Parameters.AddWithValue($"@id{idx}", list[idx].Id);
+            }
+            var seoSet = new HashSet<Guid>();
+            await using var seoReader = await seoCmd.ExecuteReaderAsync(ct);
+            while (await seoReader.ReadAsync(ct))
+            {
+                seoSet.Add(seoReader.GetGuid(0));
+            }
+            for (var idx = 0; idx < list.Count; idx++)
+            {
+                if (seoSet.Contains(list[idx].Id))
+                {
+                    var item = list[idx];
+                    list[idx] = (item.Id, item.Name, item.FullPath, item.TemplateName, item.Updated, true);
+                }
+            }
+        }
+
         return list;
     }
 
