@@ -28,15 +28,18 @@ export default function CampaignsPage() {
         <>
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
             <h2 className="text-base font-semibold mb-4">Campaign Visits vs. Goal Conversions</h2>
-            <div className="h-64 w-full">
+            <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={env.data}>
+                <BarChart data={env.data} margin={{ top: 10, right: 16, left: 0, bottom: 20 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
                   <XAxis
                     dataKey="campaignName"
                     interval={0}
-                    tick={{ fontSize: 10 }}
-                    tickFormatter={(v: string) => (v.length > 20 ? `${v.slice(0, 18)}…` : v)}
+                    angle={-18}
+                    textAnchor="end"
+                    height={65}
+                    tick={{ fontSize: 11 }}
+                    tickFormatter={(v: string) => (v.length > 22 ? `${v.slice(0, 20)}…` : v)}
                     axisLine={false}
                     tickLine={false}
                   />
