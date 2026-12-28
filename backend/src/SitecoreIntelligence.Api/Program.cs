@@ -62,6 +62,7 @@ builder.Services.AddHttpClient("Gemini", client =>
 });
 builder.Services.AddScoped<AnalyticsService>();
 builder.Services.AddScoped<IAnalyticsToolExecutor, AnalyticsToolRegistry>();
+builder.Services.AddScoped<IAICompletionService, AICompletionService>();
 builder.Services.AddScoped<IAIAssistantService, AIAssistantService>();
 builder.Services.AddScoped<IMarketingIntelligenceService, MarketingIntelligenceService>();
 builder.Services.AddScoped<IPredictiveAnalyticsService, PredictiveAnalyticsService>();

@@ -102,6 +102,11 @@ export const apiClient = {
   getOpportunities: (preset = "last_30_days") =>
     request<MarketingOpportunity[]>(`/api/intelligence/opportunities?preset=${preset}`),
 
+  refreshOpportunities: (preset = "last_30_days") =>
+    request<MarketingOpportunity[]>(`/api/intelligence/opportunities/refresh?preset=${preset}`, {
+      method: "POST",
+    }),
+
   updateOpportunityStatus: (id: string, status: number) =>
     request<MarketingOpportunity>(`/api/intelligence/opportunities/${id}/status`, {
       method: "PATCH",

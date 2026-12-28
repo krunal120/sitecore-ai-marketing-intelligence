@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Target } from "lucide-react";
+import { Target, Sparkles } from "lucide-react";
 import { apiClient } from "@/lib/api";
 import type { MarketingOpportunity } from "@/lib/types";
 import { MockDataBanner } from "@/components/MockDataBanner";
@@ -19,6 +19,7 @@ const PRIORITY_LABELS = ["Low", "Medium", "High", "Critical"];
 export default function OpportunitiesPage() {
   const [items, setItems] = useState<MarketingOpportunity[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     apiClient
@@ -27,6 +28,16 @@ export default function OpportunitiesPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const fresh = await apiClient.refreshOpportunities();
+      setItems(fresh);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const handleStatusChange = async (id: string, status: number) => {
     const updated = await apiClient.updateOpportunityStatus(id, status);
     setItems((prev) => prev.map((o) => (o.id === id ? updated : o)));
@@ -34,11 +45,22 @@ export default function OpportunitiesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">AI Marketing Opportunity Finder</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Prioritized optimization opportunities with workflow status persisted in the application database.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">AI Marketing Opportunity Finder</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Prioritized optimization opportunities with workflow status persisted in the application database.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleRefresh}
+          disabled={refreshing || loading}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold shrink-0"
+        >
+          <Sparkles className="h-4 w-4" />
+          {refreshing ? "Analyzing with AI..." : "Refresh AI Opportunities"}
+        </button>
       </div>
 
       {items[0]?.isMockData && <MockDataBanner providerName="MockAnalyticsProvider" />}

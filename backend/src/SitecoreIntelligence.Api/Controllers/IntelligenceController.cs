@@ -38,6 +38,14 @@ public class IntelligenceController : ControllerBase
         CancellationToken ct = default)
         => Ok(await _intelligenceService.GetOrGenerateOpportunitiesAsync(preset, instanceId, ct));
 
+    [HttpPost("opportunities/refresh")]
+    [ProducesResponseType(typeof(IReadOnlyList<MarketingOpportunityDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RefreshOpportunities(
+        [FromQuery] string? preset = "last_30_days",
+        [FromQuery] Guid? instanceId = null,
+        CancellationToken ct = default)
+        => Ok(await _intelligenceService.RefreshOpportunitiesAsync(preset, instanceId, ct));
+
     [HttpPatch("opportunities/{id:guid}/status")]
     [ProducesResponseType(typeof(MarketingOpportunityDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using SitecoreIntelligence.Application.DTOs;
 using SitecoreIntelligence.Application.Interfaces;
 using SitecoreIntelligence.Application.Services;
@@ -14,17 +16,23 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
     private readonly IAnalyticsProvider _analyticsProvider;
     private readonly ISitecoreContentProvider _contentProvider;
     private readonly ISitecoreXConnectProvider _xConnectProvider;
+    private readonly IAICompletionService? _aiCompletion;
+    private readonly ILogger<MarketingIntelligenceService>? _logger;
 
     public MarketingIntelligenceService(
         AppDbContext dbContext,
         IAnalyticsProvider analyticsProvider,
         ISitecoreContentProvider contentProvider,
-        ISitecoreXConnectProvider xConnectProvider)
+        ISitecoreXConnectProvider xConnectProvider,
+        IAICompletionService? aiCompletion = null,
+        ILogger<MarketingIntelligenceService>? logger = null)
     {
         _dbContext = dbContext;
         _analyticsProvider = analyticsProvider;
         _contentProvider = contentProvider;
         _xConnectProvider = xConnectProvider;
+        _aiCompletion = aiCompletion;
+        _logger = logger;
     }
 
     public async Task<IReadOnlyList<MarketingInsightDto>> GenerateInsightsAsync(
@@ -37,7 +45,19 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
         var pages = await _analyticsProvider.GetPagePerformanceAsync(query, 20, ct);
         var sources = await _analyticsProvider.GetTrafficSourcesAsync(query, ct);
         var campaigns = await _analyticsProvider.GetCampaignPerformanceAsync(query, ct);
+        var segments = await _analyticsProvider.GetAudienceSummaryAsync(query, ct);
         var journeys = await _xConnectProvider.GetVisitorJourneysAsync(query, ct);
+        var contentItems = await _contentProvider.GetContentSummaryAsync(instanceId, ct);
+
+        if (_aiCompletion is { IsConfigured: true })
+        {
+            var aiInsights = await TryGenerateAiInsightsAsync(
+                label, kpis, pages, sources, campaigns, segments, journeys, contentItems, ct);
+            if (aiInsights.Count > 0)
+            {
+                return aiInsights;
+            }
+        }
 
         var insights = new List<MarketingInsightDto>();
         var now = DateTime.UtcNow;
@@ -225,6 +245,29 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
         )).ToList();
     }
 
+    public async Task<IReadOnlyList<MarketingOpportunityDto>> RefreshOpportunitiesAsync(
+        string? preset = "last_30_days",
+        Guid? instanceId = null,
+        CancellationToken ct = default)
+    {
+        var targetInstanceId = instanceId ?? await _dbContext.SitecoreInstances
+            .Where(i => i.IsDefault)
+            .Select(i => i.Id)
+            .FirstOrDefaultAsync(ct);
+
+        var staleNew = await _dbContext.MarketingOpportunities
+            .Where(o => o.SitecoreInstanceId == targetInstanceId && o.Status == OpportunityStatus.New)
+            .ToListAsync(ct);
+
+        if (staleNew.Count > 0)
+        {
+            _dbContext.MarketingOpportunities.RemoveRange(staleNew);
+            await _dbContext.SaveChangesAsync(ct);
+        }
+
+        return await GetOrGenerateOpportunitiesAsync(preset, targetInstanceId, ct);
+    }
+
     public async Task<MarketingOpportunityDto?> UpdateOpportunityStatusAsync(
         Guid opportunityId,
         OpportunityStatus status,
@@ -266,5 +309,122 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
             Pages: pages,
             ContentItems: items
         );
+    }
+
+    private async Task<List<MarketingInsightDto>> TryGenerateAiInsightsAsync(
+        string periodLabel,
+        KpiComparisonDto kpis,
+        IReadOnlyList<PagePerformanceDto> pages,
+        IReadOnlyList<TrafficSourceDto> sources,
+        IReadOnlyList<CampaignPerformanceDto> campaigns,
+        IReadOnlyList<AudienceSegmentSummaryDto> segments,
+        IReadOnlyList<VisitorJourneySummaryDto> journeys,
+        IReadOnlyList<ContentItemSummaryDto> contentItems,
+        CancellationToken ct)
+    {
+        try
+        {
+            var payload = new
+            {
+                period = periodLabel,
+                kpis = new
+                {
+                    visits = kpis.TotalVisits.Value,
+                    visitsChangePct = kpis.VisitsChangePercent,
+                    uniqueVisitors = kpis.UniqueVisitors.Value,
+                    pageViews = kpis.PageViews.Value,
+                    bounceRatePct = kpis.BounceRatePercent.Value,
+                    goalConversions = kpis.GoalConversions.Value,
+                    conversionRatePct = kpis.ConversionRatePercent.Value,
+                    conversionRateChangePct = kpis.ConversionRateChangePercent
+                },
+                topPages = pages.Take(10).Select(p => new { p.PageName, p.Url, p.Visits, p.BounceRatePercent, p.EngagementScore, p.GoalConversions }),
+                channels = sources.Take(8).Select(s => new { s.Source, s.Visits, s.SharePercent, s.GoalConversions, s.ConversionRatePercent }),
+                campaigns = campaigns.Take(8).Select(c => new { c.CampaignName, c.Channel, c.Visits, c.EngagementScore, c.GoalConversions, c.ConversionRatePercent }),
+                segments = segments.Take(8).Select(s => new { s.SegmentName, s.VisitorCount, s.AvgEngagementScore, s.ConversionRatePercent }),
+                journeys = journeys.Take(6).Select(j => new { j.EntryPage, j.ExitPage, j.VisitorCount, j.CompletionRatePercent, path = string.Join(" -> ", j.PageSequence) }),
+                contentGaps = new
+                {
+                    missingSeoCount = contentItems.Count(c => !c.HasSeoMetadata),
+                    unpublishedChangesCount = contentItems.Count(c => c.HasUnpublishedChanges),
+                    sampleMissingSeo = contentItems.Where(c => !c.HasSeoMetadata).Take(5).Select(c => c.Path),
+                    sampleUnpublished = contentItems.Where(c => c.HasUnpublishedChanges).Take(5).Select(c => c.Path)
+                }
+            };
+
+            const string systemPrompt = """
+                You are a senior Sitecore Digital Marketing Strategist.
+                Analyze the provided JSON analytics snapshot and identify 4 to 6 concrete, high-impact marketing insights and improvement opportunities.
+                Rules:
+                - Cite ONLY exact numbers, page URLs, campaign names, channels, or segments from the provided JSON. Never invent metrics.
+                - Focus on where performance can be improved (conversion gaps, high-bounce pages, journey drop-offs, weak campaigns, SEO/unpublished content gaps, channel allocation).
+                - Return valid JSON with schema:
+                  {
+                    "insights": [
+                      {
+                        "title": "short specific headline",
+                        "explanation": "what the data shows with exact numbers",
+                        "supportingAnalytics": "key metric evidence",
+                        "comparisonContext": "e.g. Site Average / Channel Benchmark / Previous Period",
+                        "businessImpact": "why this matters to conversions or revenue",
+                        "recommendedAction": "specific actionable fix for the marketing/content team",
+                        "priority": "Critical" | "High" | "Medium" | "Low",
+                        "confidence": 0.85
+                      }
+                    ]
+                  }
+                """;
+
+            var raw = await _aiCompletion!.CompleteAsync(systemPrompt, JsonSerializer.Serialize(payload), expectJson: true, ct);
+            if (string.IsNullOrWhiteSpace(raw)) return new List<MarketingInsightDto>();
+
+            using var doc = JsonDocument.Parse(raw);
+            if (!doc.RootElement.TryGetProperty("insights", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            {
+                return new List<MarketingInsightDto>();
+            }
+
+            var now = DateTime.UtcNow;
+            var list = new List<MarketingInsightDto>();
+            foreach (var el in arr.EnumerateArray())
+            {
+                var title = el.TryGetProperty("title", out var t) ? t.GetString() : null;
+                var explanation = el.TryGetProperty("explanation", out var ex) ? ex.GetString() : null;
+                var evidence = el.TryGetProperty("supportingAnalytics", out var ev) ? ev.GetString() : null;
+                var cmp = el.TryGetProperty("comparisonContext", out var cm) ? cm.GetString() : "Site Benchmark";
+                var impact = el.TryGetProperty("businessImpact", out var imp) ? imp.GetString() : null;
+                var action = el.TryGetProperty("recommendedAction", out var act) ? act.GetString() : null;
+                var prioStr = el.TryGetProperty("priority", out var pr) ? pr.GetString() : "Medium";
+                var conf = el.TryGetProperty("confidence", out var cf) && cf.TryGetDouble(out var d) ? Math.Clamp(d, 0.5, 0.99) : 0.85;
+
+                if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(action)) continue;
+
+                var priority = Enum.TryParse<InsightPriority>(prioStr, ignoreCase: true, out var parsed)
+                    ? parsed
+                    : InsightPriority.Medium;
+
+                list.Add(new MarketingInsightDto(
+                    Guid.NewGuid(),
+                    title,
+                    explanation ?? title,
+                    evidence ?? string.Empty,
+                    periodLabel,
+                    cmp ?? "Site Benchmark",
+                    impact ?? string.Empty,
+                    action,
+                    priority,
+                    conf,
+                    _analyticsProvider.IsMockData,
+                    now
+                ));
+            }
+
+            return list;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "AI insight generation failed; falling back to deterministic rules.");
+            return new List<MarketingInsightDto>();
+        }
     }
 }
