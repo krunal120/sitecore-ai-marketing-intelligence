@@ -347,7 +347,7 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             }
 
             var total = raw.Sum(r => r.Visits);
-            var nameMap = await ResolveItemNamesFromMasterAsync(raw.Select(r => r.Channel), ct);
+            var nameMap = await ResolveItemNamesFromMasterAsync(raw.Select(r => r.Channel), ct, preferLeafName: true);
             return raw.Select(r =>
             {
                 var displayName = nameMap.TryGetValue(r.Channel, out var n) ? n : r.Channel;
@@ -595,9 +595,27 @@ public class SitecoreReportingProvider : IAnalyticsProvider
         return val is long l ? l : Convert.ToInt64(val ?? 0);
     }
 
+    private static readonly Dictionary<Guid, string> KnownSitecoreChannelNames = new()
+    {
+        [Guid.Parse("d07286fa-67ce-4d66-8783-0140b8b91ef1")] = "Online",
+        [Guid.Parse("42b67b0e-70ba-4d6f-b9bc-41756a910358")] = "Direct",
+        [Guid.Parse("b418e4f2-1013-4b42-a053-b6d4dca988bf")] = "Direct",
+        [Guid.Parse("9114b6c2-450b-42e2-abe3-011f0b8ad520")] = "Organic",
+        [Guid.Parse("ddafb85b-1511-48b8-9374-2a8a1f371645")] = "Organic Search",
+        [Guid.Parse("c5b43c32-119b-41a6-a2b7-d9f818f4048f")] = "Paid",
+        [Guid.Parse("397631b3-2392-458f-8e73-5a15d39f5990")] = "Paid Search",
+        [Guid.Parse("8d39f9a3-6c05-4179-9e73-6c5f5d5e1c3a")] = "Referral",
+        [Guid.Parse("f5f023c4-7383-404c-8d19-6f8b37198856")] = "Other Referral",
+        [Guid.Parse("13d1c23f-441b-407f-880e-3386f233c79e")] = "Organic Social",
+        [Guid.Parse("63188424-47b6-4b11-88a5-e20885a2648b")] = "Paid Social",
+        [Guid.Parse("b3e0a4c7-1e8e-4e64-9a4e-33b0a33f6b72")] = "Email",
+        [Guid.Parse("3a192a49-45a2-410d-84a2-8827651178c5")] = "Display"
+    };
+
     private async Task<Dictionary<string, string>> ResolveItemNamesFromMasterAsync(
         IEnumerable<string> keys,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool preferLeafName = false)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var masterCs = _configuration["Sitecore:MasterConnectionString"];
@@ -662,14 +680,15 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             foreach (var kv in keyParts)
             {
                 var resolved = kv.Value
-                    .Where(idToName.ContainsKey)
-                    .Select(id => idToName[id])
+                    .Select(id => idToName.TryGetValue(id, out var n) ? n : (KnownSitecoreChannelNames.TryGetValue(id, out var kn) ? kn : null))
+                    .Where(n => !string.IsNullOrWhiteSpace(n))
+                    .Cast<string>()
                     .Distinct()
                     .ToList();
 
                 if (resolved.Count > 0)
                 {
-                    result[kv.Key] = string.Join(" / ", resolved);
+                    result[kv.Key] = preferLeafName ? resolved[^1] : string.Join(" / ", resolved);
                 }
             }
         }
