@@ -32,7 +32,14 @@ export default function CampaignsPage() {
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={env.data}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="campaignName" tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <XAxis
+                    dataKey="campaignName"
+                    interval={0}
+                    tick={{ fontSize: 10 }}
+                    tickFormatter={(v: string) => (v.length > 20 ? `${v.slice(0, 18)}…` : v)}
+                    axisLine={false}
+                    tickLine={false}
+                  />
                   <YAxis tick={{ fontSize: 11 }} axisLine={false} tickLine={false} />
                   <Tooltip contentStyle={{ borderRadius: "0.75rem", fontSize: "12px" }} />
                   <Bar dataKey="visits" name="Visits" fill="#4f46e5" radius={[6, 6, 0, 0]} />

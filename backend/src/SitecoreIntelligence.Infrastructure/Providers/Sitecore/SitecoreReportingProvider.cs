@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -254,7 +255,7 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             {
                 var engScore = r.Visits > 0 ? Math.Round((double)r.EngVal / r.Visits, 1) : 0;
                 var convRate = r.Visits > 0 ? Math.Round((double)r.Conversions / r.Visits * 100, 2) : 0;
-                var displayName = nameMap.TryGetValue(r.Key, out var n) ? n : r.Key;
+                var displayName = nameMap.TryGetValue(r.Key, out var n) ? CleanCampaignName(n) : r.Key;
                 return new CampaignPerformanceDto(r.Key, displayName, "Sitecore Campaign", r.Visits, engScore, r.Conversions, convRate);
             }).ToList();
         }
@@ -752,6 +753,15 @@ public class SitecoreReportingProvider : IAnalyticsProvider
         }
 
         return result;
+    }
+
+    private static string CleanCampaignName(string name)
+    {
+        var cleaned = Regex.Replace(
+            name,
+            @"[-_\s]*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+            string.Empty).Trim();
+        return string.IsNullOrWhiteSpace(cleaned) ? name : cleaned;
     }
 
     private static double? CalcPctChange(double current, double previous)
