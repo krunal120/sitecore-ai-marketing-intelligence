@@ -347,14 +347,19 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             }
 
             var total = raw.Sum(r => r.Visits);
-            return raw.Select(r => new TrafficSourceDto(
-                r.Channel,
-                r.Channel,
-                r.Visits,
-                total > 0 ? Math.Round((double)r.Visits / total * 100, 1) : 0,
-                r.Conversions,
-                r.Visits > 0 ? Math.Round((double)r.Conversions / r.Visits * 100, 2) : 0
-            )).ToList();
+            var nameMap = await ResolveItemNamesFromMasterAsync(raw.Select(r => r.Channel), ct);
+            return raw.Select(r =>
+            {
+                var displayName = nameMap.TryGetValue(r.Channel, out var n) ? n : r.Channel;
+                return new TrafficSourceDto(
+                    displayName,
+                    displayName,
+                    r.Visits,
+                    total > 0 ? Math.Round((double)r.Visits / total * 100, 1) : 0,
+                    r.Conversions,
+                    r.Visits > 0 ? Math.Round((double)r.Conversions / r.Visits * 100, 2) : 0
+                );
+            }).ToList();
         }
         catch (Exception ex)
         {
@@ -492,9 +497,10 @@ public class SitecoreReportingProvider : IAnalyticsProvider
             }
 
             var total = raw.Sum(r => r.Visits);
+            var nameMap = await ResolveItemNamesFromMasterAsync(raw.Select(r => r.Id), ct);
             return raw.Select(r => new AudienceSegmentSummaryDto(
                 r.Id,
-                $"Sitecore Segment {r.Id[..8]}",
+                nameMap.TryGetValue(r.Id, out var n) ? n : $"Sitecore Segment {r.Id[..8]}",
                 "Sitecore Reporting SegmentRecord",
                 IsSitecoreNativeSegment: true,
                 VisitorCount: r.Visits,
