@@ -113,7 +113,7 @@ public class AICompletionService : IAICompletionService
         bool expectJson,
         CancellationToken ct)
     {
-        var primaryModel = _configuration["Gemini:Model"] ?? "gemini-3.8-flash";
+        var primaryModel = _configuration["Gemini:Model"] ?? "gemini-3.1-flash-lite";
         var client = _httpClientFactory.CreateClient("Gemini");
         var generationConfig = expectJson
             ? new Dictionary<string, object> { ["temperature"] = 0.2, ["maxOutputTokens"] = 1200, ["responseMimeType"] = "application/json" }
@@ -130,7 +130,7 @@ public class AICompletionService : IAICompletionService
         var triedDiscovered = false;
         HttpResponseMessage? lastResp = null;
 
-        for (var m = 0; m < modelsToTry.Count && m < 3; m++)
+        for (var m = 0; m < modelsToTry.Count && m < 5; m++)
         {
             var model = modelsToTry[m];
             var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";

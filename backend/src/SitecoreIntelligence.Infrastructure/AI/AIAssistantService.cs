@@ -320,7 +320,7 @@ public class AIAssistantService : IAIAssistantService
         AskAssistantRequest request,
         CancellationToken ct)
     {
-        var model = _configuration["Gemini:Model"] ?? "gemini-3.8-flash";
+        var model = _configuration["Gemini:Model"] ?? "gemini-3.1-flash-lite";
         var client = _httpClientFactory.CreateClient("Gemini");
         var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
 
