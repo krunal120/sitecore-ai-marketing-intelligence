@@ -116,8 +116,8 @@ public class AICompletionService : IAICompletionService
         var primaryModel = _configuration["Gemini:Model"] ?? "gemini-3.1-flash-lite";
         var client = _httpClientFactory.CreateClient("Gemini");
         var generationConfig = expectJson
-            ? new Dictionary<string, object> { ["temperature"] = 0.2, ["maxOutputTokens"] = 1200, ["responseMimeType"] = "application/json" }
-            : new Dictionary<string, object> { ["temperature"] = 0.3, ["maxOutputTokens"] = 512 };
+            ? new Dictionary<string, object> { ["temperature"] = 0.2, ["maxOutputTokens"] = 2048, ["responseMimeType"] = "application/json" }
+            : new Dictionary<string, object> { ["temperature"] = 0.3, ["maxOutputTokens"] = 768 };
 
         var body = new
         {

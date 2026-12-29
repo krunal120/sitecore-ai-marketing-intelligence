@@ -215,8 +215,8 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
 
         if (existing.Count == 0)
         {
-            var insights = await GenerateInsightsAsync(preset, targetInstanceId, ct);
-            foreach (var ins in insights)
+            var opportunities = await GenerateOpportunitiesAsync(preset, targetInstanceId, ct);
+            foreach (var ins in opportunities)
             {
                 _dbContext.MarketingOpportunities.Add(new MarketingOpportunity
                 {
@@ -420,5 +420,83 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
             _logger?.LogWarning(ex, "AI insight generation failed; falling back to deterministic rules.");
             return new List<MarketingInsightDto>();
         }
+    }
+
+    private async Task<IReadOnlyList<MarketingInsightDto>> GenerateOpportunitiesAsync(
+        string? preset,
+        Guid instanceId,
+        CancellationToken ct)
+    {
+        var (query, label) = DateRangeResolver.Resolve(preset, null, null, instanceId);
+        var kpis = await _analyticsProvider.GetTrafficSummaryAsync(query, ct);
+        var pages = await _analyticsProvider.GetPagePerformanceAsync(query, 10, ct);
+        var sources = await _analyticsProvider.GetTrafficSourcesAsync(query, ct);
+        var campaigns = await _analyticsProvider.GetCampaignPerformanceAsync(query, ct);
+        var journeys = await _xConnectProvider.GetVisitorJourneysAsync(query, ct);
+        var contentItems = await _contentProvider.GetContentSummaryAsync(instanceId, ct);
+
+        if (_aiCompletion is { IsConfigured: true })
+        {
+            try
+            {
+                var payload = new
+                {
+                    period = label,
+                    totalVisits = kpis.TotalVisits.Value,
+                    conversionRatePct = kpis.ConversionRatePercent.Value,
+                    highBouncePages = pages.OrderByDescending(p => p.BounceRatePercent).Take(5).Select(p => new { p.PageName, p.Url, p.Visits, p.BounceRatePercent, p.GoalConversions }),
+                    channels = sources.Take(5).Select(s => new { s.Source, s.Visits, s.GoalConversions, s.ConversionRatePercent }),
+                    lowConvertingCampaigns = campaigns.OrderBy(c => c.ConversionRatePercent).Take(4).Select(c => new { c.CampaignName, c.Visits, c.GoalConversions, c.ConversionRatePercent }),
+                    dropOffJourneys = journeys.OrderBy(j => j.CompletionRatePercent).Take(4).Select(j => new { j.EntryPage, j.ExitPage, j.VisitorCount, j.CompletionRatePercent }),
+                    missingSeoPages = contentItems.Where(c => !c.HasSeoMetadata).Take(5).Select(c => c.Path),
+                    unpublishedPages = contentItems.Where(c => c.HasUnpublishedChanges).Take(5).Select(c => c.Path)
+                };
+
+                const string systemPrompt = """
+                    You are a Sitecore Conversion Rate Optimization (CRO) Lead.
+                    Generate EXACTLY 4 distinct, executable optimization tasks for the marketing & content team—one for each category if data exists:
+                    1) Landing Page / UX & CTA Optimization
+                    2) SEO & Content Publishing Fix
+                    3) Campaign / Channel Budget Reallocation
+                    4) Visitor Journey Drop-Off Fix
+                    Cite ONLY exact URLs, numbers, and names from the JSON.
+                    Return valid JSON with 4 items in "insights":
+                    {"insights":[{"title":"Actionable task title","explanation":"...","supportingAnalytics":"Exact numbers/URLs","comparisonContext":"CRO Target","businessImpact":"Expected conversion/traffic impact","recommendedAction":"Concrete step-by-step fix","priority":"Critical|High|Medium|Low","confidence":0.85}]}
+                    """;
+
+                var raw = await _aiCompletion.CompleteAsync(systemPrompt, JsonSerializer.Serialize(payload), expectJson: true, ct);
+                if (!string.IsNullOrWhiteSpace(raw))
+                {
+                    using var doc = JsonDocument.Parse(raw);
+                    if (doc.RootElement.TryGetProperty("insights", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                    {
+                        var now = DateTime.UtcNow;
+                        var parsedList = new List<MarketingInsightDto>();
+                        foreach (var el in arr.EnumerateArray())
+                        {
+                            var title = el.TryGetProperty("title", out var t) ? t.GetString() : null;
+                            var evidence = el.TryGetProperty("supportingAnalytics", out var ev) ? ev.GetString() : null;
+                            var impact = el.TryGetProperty("businessImpact", out var imp) ? imp.GetString() : null;
+                            var action = el.TryGetProperty("recommendedAction", out var act) ? act.GetString() : null;
+                            var prioStr = el.TryGetProperty("priority", out var pr) ? pr.GetString() : "Medium";
+                            var conf = el.TryGetProperty("confidence", out var cf) && cf.TryGetDouble(out var d) ? Math.Clamp(d, 0.5, 0.99) : 0.85;
+                            if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(action)) continue;
+                            var priority = Enum.TryParse<InsightPriority>(prioStr, ignoreCase: true, out var p) ? p : InsightPriority.Medium;
+                            parsedList.Add(new MarketingInsightDto(Guid.NewGuid(), title, title, evidence ?? "", label, "CRO Target", impact ?? "", action, priority, conf, _analyticsProvider.IsMockData, now));
+                        }
+                        if (parsedList.Count >= 2)
+                        {
+                            return parsedList;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Dedicated AI opportunity generation failed; falling back.");
+            }
+        }
+
+        return await GenerateInsightsAsync(preset, instanceId, ct);
     }
 }
