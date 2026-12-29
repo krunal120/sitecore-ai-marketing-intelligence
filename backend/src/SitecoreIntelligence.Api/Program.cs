@@ -31,6 +31,7 @@ var connectionString = builder.Configuration.GetConnectionString("AppDatabase")
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(connectionString));
+builder.Services.AddMemoryCache();
 builder.Services.AddDataProtection();
 builder.Services.AddScoped<SitecoreConnectionResolver>();
 builder.Services.AddScoped<ISitecoreConnectionResolver>(sp => sp.GetRequiredService<SitecoreConnectionResolver>());

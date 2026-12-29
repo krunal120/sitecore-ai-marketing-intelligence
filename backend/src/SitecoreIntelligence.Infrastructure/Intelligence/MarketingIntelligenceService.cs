@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using SitecoreIntelligence.Application.DTOs;
 using SitecoreIntelligence.Application.Interfaces;
@@ -17,6 +18,7 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
     private readonly ISitecoreContentProvider _contentProvider;
     private readonly ISitecoreXConnectProvider _xConnectProvider;
     private readonly IAICompletionService? _aiCompletion;
+    private readonly IMemoryCache? _cache;
     private readonly ILogger<MarketingIntelligenceService>? _logger;
 
     public MarketingIntelligenceService(
@@ -25,6 +27,7 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
         ISitecoreContentProvider contentProvider,
         ISitecoreXConnectProvider xConnectProvider,
         IAICompletionService? aiCompletion = null,
+        IMemoryCache? cache = null,
         ILogger<MarketingIntelligenceService>? logger = null)
     {
         _dbContext = dbContext;
@@ -32,6 +35,7 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
         _contentProvider = contentProvider;
         _xConnectProvider = xConnectProvider;
         _aiCompletion = aiCompletion;
+        _cache = cache;
         _logger = logger;
     }
 
@@ -51,10 +55,17 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
 
         if (_aiCompletion is { IsConfigured: true })
         {
+            var cacheKey = $"ai_insights:{instanceId?.ToString() ?? "default"}:{preset ?? "last_30_days"}";
+            if (_cache is not null && _cache.TryGetValue(cacheKey, out IReadOnlyList<MarketingInsightDto>? cached) && cached is { Count: > 0 })
+            {
+                return cached;
+            }
+
             var aiInsights = await TryGenerateAiInsightsAsync(
                 label, kpis, pages, sources, campaigns, segments, journeys, contentItems, ct);
             if (aiInsights.Count > 0)
             {
+                _cache?.Set(cacheKey, (IReadOnlyList<MarketingInsightDto>)aiInsights, TimeSpan.FromMinutes(10));
                 return aiInsights;
             }
         }

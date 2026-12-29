@@ -130,55 +130,46 @@ public class AICompletionService : IAICompletionService
         var triedDiscovered = false;
         HttpResponseMessage? lastResp = null;
 
-        for (var m = 0; m < modelsToTry.Count; m++)
+        for (var m = 0; m < modelsToTry.Count && m < 3; m++)
         {
             var model = modelsToTry[m];
             var endpoint = $"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={Uri.EscapeDataString(apiKey)}";
 
-            for (var attempt = 0; attempt < 2; attempt++)
+            lastResp?.Dispose();
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(TimeSpan.FromSeconds(25));
+            try
             {
-                lastResp?.Dispose();
-                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                attemptCts.CancelAfter(TimeSpan.FromSeconds(15));
-                try
-                {
-                    lastResp = await client.PostAsJsonAsync(endpoint, body, attemptCts.Token);
-                }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    _logger.LogWarning("Gemini model {Model} timed out after 15s; falling back.", model);
-                    break;
-                }
-
-                if (lastResp.IsSuccessStatusCode)
-                {
-                    using var doc = await JsonDocument.ParseAsync(await lastResp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-                    lastResp.Dispose();
-                    return doc.RootElement
-                        .GetProperty("candidates")[0]
-                        .GetProperty("content")
-                        .GetProperty("parts")[0]
-                        .GetProperty("text")
-                        .GetString();
-                }
-
-                var status = (int)lastResp.StatusCode;
-                if (status != 503 && status != 429 && status != 404 && status != 400)
-                {
-                    lastResp.EnsureSuccessStatusCode();
-                }
-
-                _logger.LogWarning("Gemini model {Model} returned HTTP {Status}; retrying/falling back.", model, status);
-                if (attempt == 0 && status is 503 or 429)
-                {
-                    await Task.Delay(1200, ct);
-                }
-                else
-                {
-                    break;
-                }
+                lastResp = await client.PostAsJsonAsync(endpoint, body, attemptCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("Gemini model {Model} timed out after 25s; falling back.", model);
+                lastResp = null;
+                goto DiscoverAndContinue;
             }
 
+            if (lastResp.IsSuccessStatusCode)
+            {
+                using var doc = await JsonDocument.ParseAsync(await lastResp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+                lastResp.Dispose();
+                return doc.RootElement
+                    .GetProperty("candidates")[0]
+                    .GetProperty("content")
+                    .GetProperty("parts")[0]
+                    .GetProperty("text")
+                    .GetString();
+            }
+
+            var status = (int)lastResp.StatusCode;
+            if (status != 503 && status != 429 && status != 404 && status != 400)
+            {
+                lastResp.EnsureSuccessStatusCode();
+            }
+
+            _logger.LogWarning("Gemini model {Model} returned HTTP {Status}; falling back.", model, status);
+
+        DiscoverAndContinue:
             if (!triedDiscovered)
             {
                 triedDiscovered = true;
