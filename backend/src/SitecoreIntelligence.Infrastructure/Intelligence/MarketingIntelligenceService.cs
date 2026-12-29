@@ -349,41 +349,24 @@ public class MarketingIntelligenceService : IMarketingIntelligenceService
                     conversionRatePct = kpis.ConversionRatePercent.Value,
                     conversionRateChangePct = kpis.ConversionRateChangePercent
                 },
-                topPages = pages.Take(10).Select(p => new { p.PageName, p.Url, p.Visits, p.BounceRatePercent, p.EngagementScore, p.GoalConversions }),
-                channels = sources.Take(8).Select(s => new { s.Source, s.Visits, s.SharePercent, s.GoalConversions, s.ConversionRatePercent }),
-                campaigns = campaigns.Take(8).Select(c => new { c.CampaignName, c.Channel, c.Visits, c.EngagementScore, c.GoalConversions, c.ConversionRatePercent }),
-                segments = segments.Take(8).Select(s => new { s.SegmentName, s.VisitorCount, s.AvgEngagementScore, s.ConversionRatePercent }),
-                journeys = journeys.Take(6).Select(j => new { j.EntryPage, j.ExitPage, j.VisitorCount, j.CompletionRatePercent, path = string.Join(" -> ", j.PageSequence) }),
+                topPages = pages.Take(5).Select(p => new { p.PageName, p.Url, p.Visits, p.BounceRatePercent, p.EngagementScore, p.GoalConversions }),
+                channels = sources.Take(5).Select(s => new { s.Source, s.Visits, s.GoalConversions, s.ConversionRatePercent }),
+                campaigns = campaigns.Take(5).Select(c => new { c.CampaignName, c.Visits, c.GoalConversions, c.ConversionRatePercent }),
+                segments = segments.Take(4).Select(s => new { s.SegmentName, s.VisitorCount, s.ConversionRatePercent }),
+                journeys = journeys.Take(4).Select(j => new { j.EntryPage, j.ExitPage, j.VisitorCount, j.CompletionRatePercent }),
                 contentGaps = new
                 {
                     missingSeoCount = contentItems.Count(c => !c.HasSeoMetadata),
-                    unpublishedChangesCount = contentItems.Count(c => c.HasUnpublishedChanges),
-                    sampleMissingSeo = contentItems.Where(c => !c.HasSeoMetadata).Take(5).Select(c => c.Path),
-                    sampleUnpublished = contentItems.Where(c => c.HasUnpublishedChanges).Take(5).Select(c => c.Path)
+                    unpublishedChangesCount = contentItems.Count(c => c.HasUnpublishedChanges)
                 }
             };
 
             const string systemPrompt = """
-                You are a senior Sitecore Digital Marketing Strategist.
-                Analyze the provided JSON analytics snapshot and identify 4 to 6 concrete, high-impact marketing insights and improvement opportunities.
-                Rules:
-                - Cite ONLY exact numbers, page URLs, campaign names, channels, or segments from the provided JSON. Never invent metrics.
-                - Focus on where performance can be improved (conversion gaps, high-bounce pages, journey drop-offs, weak campaigns, SEO/unpublished content gaps, channel allocation).
-                - Return valid JSON with schema:
-                  {
-                    "insights": [
-                      {
-                        "title": "short specific headline",
-                        "explanation": "what the data shows with exact numbers",
-                        "supportingAnalytics": "key metric evidence",
-                        "comparisonContext": "e.g. Site Average / Channel Benchmark / Previous Period",
-                        "businessImpact": "why this matters to conversions or revenue",
-                        "recommendedAction": "specific actionable fix for the marketing/content team",
-                        "priority": "Critical" | "High" | "Medium" | "Low",
-                        "confidence": 0.85
-                      }
-                    ]
-                  }
+                You are a Sitecore Digital Marketing Strategist.
+                Analyze the JSON metrics and return 3 to 4 concise, data-backed marketing insights and improvement actions.
+                Cite ONLY exact numbers/URLs/names from the JSON.
+                Return valid JSON:
+                {"insights":[{"title":"...","explanation":"...","supportingAnalytics":"...","comparisonContext":"...","businessImpact":"...","recommendedAction":"...","priority":"Critical|High|Medium|Low","confidence":0.85}]}
                 """;
 
             var raw = await _aiCompletion!.CompleteAsync(systemPrompt, JsonSerializer.Serialize(payload), expectJson: true, ct);

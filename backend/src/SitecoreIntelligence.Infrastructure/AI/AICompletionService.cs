@@ -116,8 +116,8 @@ public class AICompletionService : IAICompletionService
         var primaryModel = _configuration["Gemini:Model"] ?? "gemini-3.8-flash";
         var client = _httpClientFactory.CreateClient("Gemini");
         var generationConfig = expectJson
-            ? new Dictionary<string, object> { ["temperature"] = 0.2, ["responseMimeType"] = "application/json" }
-            : new Dictionary<string, object> { ["temperature"] = 0.3 };
+            ? new Dictionary<string, object> { ["temperature"] = 0.2, ["maxOutputTokens"] = 1200, ["responseMimeType"] = "application/json" }
+            : new Dictionary<string, object> { ["temperature"] = 0.3, ["maxOutputTokens"] = 512 };
 
         var body = new
         {
@@ -137,14 +137,14 @@ public class AICompletionService : IAICompletionService
 
             lastResp?.Dispose();
             using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            attemptCts.CancelAfter(TimeSpan.FromSeconds(25));
+            attemptCts.CancelAfter(TimeSpan.FromSeconds(40));
             try
             {
                 lastResp = await client.PostAsJsonAsync(endpoint, body, attemptCts.Token);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                _logger.LogWarning("Gemini model {Model} timed out after 25s; falling back.", model);
+                _logger.LogWarning("Gemini model {Model} timed out after 40s; falling back.", model);
                 lastResp = null;
                 goto DiscoverAndContinue;
             }
