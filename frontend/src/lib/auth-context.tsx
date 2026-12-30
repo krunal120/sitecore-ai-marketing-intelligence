@@ -16,14 +16,15 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() =>
+    typeof window !== "undefined" && Boolean(localStorage.getItem("sc_intel_token"))
+  );
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
     const token = typeof window !== "undefined" ? localStorage.getItem("sc_intel_token") : null;
     if (!token) {
-      setLoading(false);
       if (pathname !== "/login") {
         router.replace("/login");
       }

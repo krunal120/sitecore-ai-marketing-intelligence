@@ -59,8 +59,28 @@ export default function OverviewPage() {
   }, [preset, startDate, endDate]);
 
   useEffect(() => {
-    fetchOverview();
-  }, [fetchOverview]);
+    if (preset === "custom" && (!startDate || !endDate)) return;
+    let active = true;
+    apiClient
+      .getDashboardOverview(preset, startDate, endDate)
+      .then((res) => {
+        if (active) {
+          setData(res);
+          setError(null);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(err instanceof Error ? err.message : "Failed to load dashboard overview.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [preset, startDate, endDate]);
 
   const exportCsv = () => {
     if (!data) return;

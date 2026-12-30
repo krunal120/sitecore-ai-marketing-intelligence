@@ -21,11 +21,18 @@ export default function PredictivePage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setLoading(true);
+    let active = true;
     apiClient
       .getPredictiveForecast(horizon)
-      .then(setData)
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [horizon]);
 
   return (
@@ -40,7 +47,10 @@ export default function PredictivePage() {
 
         <select
           value={horizon}
-          onChange={(e) => setHorizon(Number(e.target.value))}
+          onChange={(e) => {
+            setLoading(true);
+            setHorizon(Number(e.target.value));
+          }}
           className="text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg px-3 py-1.5"
         >
           <option value={7}>7-day forecast</option>

@@ -28,7 +28,10 @@ export default function InsightsPage() {
   };
 
   useEffect(() => {
-    load();
+    apiClient
+      .getInsights()
+      .then(setInsights)
+      .finally(() => setLoading(false));
   }, []);
 
   return (

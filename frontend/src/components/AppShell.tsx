@@ -44,15 +44,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const { user, logout, loading } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(() =>
+    typeof window !== "undefined" && localStorage.getItem("sc_intel_theme") === "dark"
+  );
 
   useEffect(() => {
-    const saved = localStorage.getItem("sc_intel_theme");
-    if (saved === "dark") {
-      setDark(true);
+    if (dark) {
       document.documentElement.classList.add("dark");
+    } else {
+      document.documentElement.classList.remove("dark");
     }
-  }, []);
+  }, [dark]);
 
   const toggleTheme = () => {
     const next = !dark;

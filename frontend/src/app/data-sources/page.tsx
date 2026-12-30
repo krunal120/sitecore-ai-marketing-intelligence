@@ -49,7 +49,10 @@ export default function DataSourcesPage() {
   };
 
   useEffect(() => {
-    load();
+    apiClient
+      .getDiagnostics()
+      .then(setDiag)
+      .finally(() => setLoading(false));
   }, []);
 
   return (
