@@ -7,24 +7,49 @@ import type { AnalyticsToolEnvelope, CampaignPerformance } from "@/lib/types";
 import { MockDataBanner } from "@/components/MockDataBanner";
 
 export default function CampaignsPage() {
+  const [preset, setPreset] = useState("last_90_days");
   const [env, setEnv] = useState<AnalyticsToolEnvelope<CampaignPerformance[]> | null>(null);
 
   useEffect(() => {
-    apiClient.getCampaigns().then(setEnv);
-  }, []);
+    let active = true;
+    apiClient.getCampaigns(preset).then((res) => {
+      if (active) setEnv(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [preset]);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Campaign Intelligence</h1>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-          Compare Sitecore campaign visits, engagement scores, and goal conversion rates.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Campaign Intelligence</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Compare Sitecore campaign visits, engagement scores, and goal conversion rates.
+          </p>
+        </div>
+        <select
+          value={preset}
+          onChange={(e) => setPreset(e.target.value)}
+          className="px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 w-fit"
+        >
+          <option value="last_7_days">Last 7 days</option>
+          <option value="last_30_days">Last 30 days</option>
+          <option value="last_90_days">Last 90 days</option>
+          <option value="last_12_months">Last 12 months</option>
+        </select>
       </div>
 
       {env?.isMockData && <MockDataBanner providerName={env.providerName} />}
 
-      {env && (
+      {env && env.data.length === 0 && (
+        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 text-sm text-slate-500 text-center">
+          No campaign activity found for this date range. Try selecting <strong>Last 90 days</strong> or <strong>Last 12 months</strong>.
+        </div>
+      )}
+
+      {env && env.data.length > 0 && (
         <>
           <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
             <h2 className="text-base font-semibold mb-4">Campaign Visits vs. Goal Conversions</h2>
